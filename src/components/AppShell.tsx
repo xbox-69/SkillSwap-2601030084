@@ -12,6 +12,7 @@ import {
 } from 'lucide-react';
 import { useSkillSwap } from '../context/SkillSwapContext';
 import { AppPage } from '../types/skillswap';
+import { AchievementCelebrationModal } from './AchievementCelebrationModal';
 import { ConfirmDialog } from './ConfirmDialog';
 import { SkillSwapLogo } from './SkillSwapLogo';
 import { ToastContainer } from './ToastContainer';
@@ -492,6 +493,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         }}
       />
 
+      <AchievementCelebrationModal />
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>
   );

@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Award,
   Ban,
   Calendar,
   CalendarCheck2,
@@ -10,6 +11,7 @@ import {
   GraduationCap,
   Hourglass,
   Star,
+  Trophy,
 } from 'lucide-react';
 import { useSkillSwap } from '../context/SkillSwapContext';
 import { Booking, BookingStatus } from '../types/skillswap';
@@ -23,7 +25,9 @@ import {
   MAX_ACTIVE_BOOKINGS,
 } from '../utils/skillSwapEngine';
 import { CategoryIcon } from './CategoryIcon';
+import { CommunityLeaderboard } from './CommunityLeaderboard';
 import { ConfirmDialog } from './ConfirmDialog';
+import { MemberProgressDashboard } from './MemberProgressDashboard';
 import { SessionsCalendar } from './SessionsCalendar';
 
 type SessionTab = 'All' | BookingStatus;
@@ -48,6 +52,9 @@ export function MySessionsPage() {
   const {
     state,
     currentMember,
+    memberProgress,
+    sessionsViewTab,
+    setSessionsViewTab,
     cancelBooking,
     submitRating,
     setActivePage,
@@ -154,31 +161,121 @@ export function MySessionsPage() {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <div className="flex flex-col sm:flex-row sm:items-end justify-between gap-4">
+      <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4">
         <div>
           <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-            My Sessions
+            {sessionsViewTab === 'progress'
+              ? 'Member Progress & Achievements'
+              : sessionsViewTab === 'leaderboard'
+                ? 'Community Leaderboard'
+                : 'My Sessions'}
           </h1>
           <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-            Learning management dashboard for{' '}
-            <strong className="font-semibold text-slate-900 dark:text-white">
-              {currentMember.name}
-            </strong>
-            .{' '}
-            <span className="font-mono text-xs text-[#4F46E5] dark:text-indigo-400 tabular-nums">
-              ({counts.Booked} / {MAX_ACTIVE_BOOKINGS} active slots)
-            </span>
+            {sessionsViewTab === 'progress' ? (
+              <>
+                Learning &amp; teaching milestones, streaks, and badges for{' '}
+                <strong className="font-semibold text-slate-900 dark:text-white">
+                  {currentMember.name}
+                </strong>
+                .
+              </>
+            ) : sessionsViewTab === 'leaderboard' ? (
+              <>
+                Community rankings across teaching, learning, mentor ratings, and time credits earned.
+              </>
+            ) : (
+              <>
+                Learning management dashboard for{' '}
+                <strong className="font-semibold text-slate-900 dark:text-white">
+                  {currentMember.name}
+                </strong>
+                .{' '}
+                <span className="font-mono text-xs text-[#4F46E5] dark:text-indigo-400 tabular-nums">
+                  ({counts.Booked} / {MAX_ACTIVE_BOOKINGS} active slots)
+                </span>
+              </>
+            )}
           </p>
         </div>
 
-        <button
-          type="button"
-          onClick={() => setActivePage('marketplace')}
-          className="rounded-xl bg-[#6366F1] px-4 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-[#4F46E5] transition-colors whitespace-nowrap shrink-0 w-fit"
-        >
-          Book Another Session
-        </button>
+        <div className="flex flex-wrap items-center gap-3">
+          <div
+            role="tablist"
+            aria-label="Sessions workspace views"
+            className="inline-flex flex-wrap items-center gap-1 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 p-1 shadow-xs"
+          >
+            <button
+              type="button"
+              role="tab"
+              data-testid="sessions-view-sessions"
+              aria-selected={sessionsViewTab === 'sessions'}
+              onClick={() => setSessionsViewTab('sessions')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                sessionsViewTab === 'sessions'
+                  ? 'bg-[#6366F1] text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <CalendarCheck2 className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Sessions</span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              data-testid="sessions-view-progress"
+              aria-selected={sessionsViewTab === 'progress'}
+              onClick={() => setSessionsViewTab('progress')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                sessionsViewTab === 'progress'
+                  ? 'bg-[#6366F1] text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Award className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Progress &amp; Badges</span>
+              <span
+                className={`font-mono text-[11px] tabular-nums ${
+                  sessionsViewTab === 'progress'
+                    ? 'text-indigo-100'
+                    : 'text-slate-400 dark:text-slate-500'
+                }`}
+              >
+                {memberProgress.unlockedCount}/{memberProgress.totalAchievements}
+              </span>
+            </button>
+            <button
+              type="button"
+              role="tab"
+              data-testid="sessions-view-leaderboard"
+              aria-selected={sessionsViewTab === 'leaderboard'}
+              onClick={() => setSessionsViewTab('leaderboard')}
+              className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
+                sessionsViewTab === 'leaderboard'
+                  ? 'bg-[#6366F1] text-white'
+                  : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
+              }`}
+            >
+              <Trophy className="h-3.5 w-3.5" aria-hidden="true" />
+              <span>Leaderboard</span>
+            </button>
+          </div>
+
+          <button
+            type="button"
+            onClick={() => setActivePage('marketplace')}
+            className="rounded-xl bg-[#6366F1] px-4 py-2 text-xs sm:text-sm font-semibold text-white shadow-xs hover:bg-[#4F46E5] transition-colors whitespace-nowrap shrink-0 w-fit"
+          >
+            Book Another Session
+          </button>
+        </div>
       </div>
+
+      {sessionsViewTab === 'progress' ? (
+        <MemberProgressDashboard />
+      ) : sessionsViewTab === 'leaderboard' ? (
+        <CommunityLeaderboard />
+      ) : (
+        <>
 
       {/* Dynamic Summary Cards */}
       <section
@@ -704,6 +801,8 @@ export function MySessionsPage() {
           }
         }}
       />
+        </>
+      )}
     </div>
   );
 }

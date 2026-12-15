@@ -692,3 +692,205 @@ test('mentor analytics & strict completion rules: metrics, charts, non-owner/can
   assert.equal(analytics.offerPerformance.length, 2);
 });
 
+test('gamification: evaluates all 9 achievements, 7-day learning streak, and preserves ledger balance rules', async () => {
+  const {
+    computeLearningStreak,
+    getMemberProgress,
+    syncGamificationMap,
+  } = await import('./skillSwapEngine');
+
+  const DAY_MS = 24 * 60 * 60 * 1000;
+  let state = createInitialDemoState(NOW);
+  const initialTxCount = state.transactions.length;
+  const initialAryanBalance = calculateMemberBalance('mem-aryan', state.transactions);
+
+  // Sync baseline state for Rahul (1 completed teaching session: bk-seed-4) and Priya (1 completed learning session + 4.8★ over 13 ratings)
+  let gMap = syncGamificationMap(state, {}, NOW).map;
+  const rahulBase = getMemberProgress(state, 'mem-rahul', gMap, NOW);
+  assert.equal(
+    rahulBase.achievements.find((a) => a.id === 'first-mentor')?.unlocked,
+    true,
+  );
+  assert.equal(
+    rahulBase.achievements.find((a) => a.id === 'first-learner')?.unlocked,
+    false,
+  );
+
+  // Completing bk-seed-2 as Priya triggers newlyUnlockedForSelectedMember for 'first-mentor' without adding bonus credits
+  state = { ...state, selectedMemberId: 'mem-priya' };
+  const completeRes = completeBooking(state, 'mem-priya', 'bk-seed-2', NOW);
+  assert.equal(completeRes.ok, true);
+  state = completeRes.state!;
+  assert.equal(calculateMemberBalance('mem-priya', state.transactions), 8); // 6 + 2 only, no achievement bonus
+
+  const priyaSync = syncGamificationMap(state, gMap, NOW);
+  gMap = priyaSync.map;
+  assert.ok(
+    priyaSync.newlyUnlockedForSelectedMember.some((a) => a.id === 'first-mentor'),
+  );
+  // Syncing again does not re-emit already unlocked badge
+  const priyaResync = syncGamificationMap(state, gMap, NOW);
+  assert.equal(priyaResync.newlyUnlockedForSelectedMember.length, 0);
+
+  // Verify ledger transactions were untouched by gamification sync
+  assert.equal(state.transactions.length, initialTxCount + 1);
+  assert.equal(calculateMemberBalance('mem-aryan', state.transactions), initialAryanBalance);
+
+  // Verify Top Rated rule: requires avg >= 4.8 AND >= 5 ratings
+  // Initially Aryan has Python Basics: 68 / 14 = 4.9 -> unlocked
+  const aryanBase = getMemberProgress(state, 'mem-aryan', gMap, NOW);
+  assert.equal(
+    aryanBase.achievements.find((a) => a.id === 'top-rated')?.unlocked,
+    true,
+  );
+  // Rahul has Spoken English: 18 / 4 = 4.5 (4 ratings) -> locked
+  assert.equal(
+    rahulBase.achievements.find((a) => a.id === 'top-rated')?.unlocked,
+    false,
+  );
+
+  // Build synthetic completed learning & teaching records for Ananya to test all 9 achievements + streak edge cases
+  const ananyaLearningBookings = [
+    // 7 consecutive days ending 2 days ago (broken current streak, longestStreakDays = 7)
+    ...Array.from({ length: 7 }, (_, i) => {
+      const ts = new Date(NOW - (8 - i) * DAY_MS).toISOString();
+      const cats = ['Programming', 'Design', 'Music & Arts'] as const;
+      return {
+        id: `bk-learn-${i}`,
+        offerId: `off-synth-learn-${i % 4}`,
+        slotId: `slot-learn-${i}`,
+        skillTitle: `Learned Skill ${i % 4}`,
+        category: cats[i % 3],
+        mentorId: 'mem-aryan',
+        mentorName: 'Aryan',
+        learnerId: 'mem-ananya',
+        learnerName: 'Ananya',
+        startTime: ts,
+        endTime: ts,
+        durationMinutes: 30 as const,
+        creditCost: 2,
+        status: 'Completed' as const,
+        createdAt: ts,
+        completedAt: ts,
+      };
+    }),
+  ];
+
+  const streakBroken = computeLearningStreak(ananyaLearningBookings, NOW);
+  assert.equal(streakBroken.longestStreakDays, 7);
+  assert.equal(streakBroken.currentStreakDays, 0);
+  assert.ok(streakBroken.firstReach7Iso);
+
+  // 20 completed teaching sessions across additional skills + 50 teaching credits earned
+  const ananyaTeachingBookings = Array.from({ length: 20 }, (_, i) => {
+    const ts = new Date(NOW - (25 - i) * DAY_MS).toISOString();
+    return {
+      id: `bk-teach-${i}`,
+      offerId: i < 2 ? `off-synth-teach-${i}` : 'off-photography',
+      slotId: `slot-teach-${i}`,
+      skillTitle: i < 2 ? `Taught Skill ${i}` : 'Photography',
+      category: 'Music & Arts' as const,
+      mentorId: 'mem-ananya',
+      mentorName: 'Ananya',
+      learnerId: 'mem-rahul',
+      learnerName: 'Rahul',
+      startTime: ts,
+      endTime: ts,
+      durationMinutes: 30 as const,
+      creditCost: 3,
+      status: 'Completed' as const,
+      createdAt: ts,
+      completedAt: ts,
+    };
+  });
+
+  const ananyaEarningTxs = ananyaTeachingBookings.map((b, i) => ({
+    id: `tx-earn-synth-${i}`,
+    memberId: 'mem-ananya',
+    type: 'Earning' as const,
+    amount: 3, // 20 * 3 = 60 credits >= 50
+    relatedBookingId: b.id,
+    description: `Earned from teaching: ${b.skillTitle}`,
+    createdAt: b.completedAt,
+  }));
+
+  const richState = {
+    ...state,
+    selectedMemberId: 'mem-ananya',
+    bookings: [...state.bookings, ...ananyaLearningBookings, ...ananyaTeachingBookings],
+    transactions: [...state.transactions, ...ananyaEarningTxs],
+  };
+
+  const richSync = syncGamificationMap(richState, gMap, NOW);
+  const ananyaProgress = getMemberProgress(richState, 'mem-ananya', richSync.map, NOW);
+
+  // Photography had seededRatingSum 36 / 7 = 5.1? Wait: seededRatingSum 34 / 7 = 4.9 -> top-rated is also unlocked!
+  for (const ach of ananyaProgress.achievements) {
+    assert.equal(ach.unlocked, true, `Expected ${ach.id} to be unlocked for Ananya`);
+    assert.ok(ach.unlockedAt, `Expected unlock timestamp for ${ach.id}`);
+  }
+  assert.equal(ananyaProgress.unlockedCount, 9);
+  assert.equal(ananyaProgress.teachingCreditsEarned, 60);
+  assert.equal(ananyaProgress.uniqueLearningCategories, 3);
+  assert.ok(ananyaProgress.uniqueSkillsCompleted >= 5);
+
+  // Ledger balance remains strictly 10 + sum(transactions) with 0 bonus credits from 9 badges
+  assert.equal(
+    calculateMemberBalance('mem-ananya', richState.transactions),
+    STARTING_CREDITS + 60,
+  );
+});
+
+test('gamification leaderboard: ranks members accurately across all 4 criteria', async () => {
+  const { getCommunityLeaderboard, syncGamificationMap } = await import(
+    './skillSwapEngine'
+  );
+
+  let state = createInitialDemoState(NOW);
+  // Complete Priya's bk-seed-2 (+2 credits, 1 taught) and Rahul's future session simulated after start time
+  state = completeBooking(state, 'mem-priya', 'bk-seed-2', NOW).state!;
+  // Book and complete a 5-credit session taught by Riya so Riya leads teaching-credits (+5)
+  state = bookSession(state, 'mem-aryan', 'off-graphic', 'slot-graphic-1', NOW).state!;
+  const riyaBk = state.bookings[0];
+  const afterRiyaStart = new Date(riyaBk.startTime).getTime() + 60_000;
+  state = completeBooking(state, 'mem-riya', riyaBk.id, afterRiyaStart).state!;
+
+  const gMap = syncGamificationMap(state, {}, afterRiyaStart).map;
+
+  const byTeachingSessions = getCommunityLeaderboard(
+    state,
+    'teaching-sessions',
+    gMap,
+    afterRiyaStart,
+  );
+  assert.equal(byTeachingSessions.length, 5);
+  assert.ok(byTeachingSessions[0].completedTeachingCount >= 1);
+
+  const byLearningSessions = getCommunityLeaderboard(
+    state,
+    'learning-sessions',
+    gMap,
+    afterRiyaStart,
+  );
+  assert.equal(byLearningSessions[0].completedLearningCount, 1);
+
+  const byMentorRatings = getCommunityLeaderboard(
+    state,
+    'mentor-ratings',
+    gMap,
+    afterRiyaStart,
+  );
+  // Ananya (34/7=4.9) & Aryan (68/14=4.9) sit at the top with 4.9 average rating
+  assert.equal(byMentorRatings[0].mentorAverageRating, 4.9);
+
+  const byTeachingCredits = getCommunityLeaderboard(
+    state,
+    'teaching-credits',
+    gMap,
+    afterRiyaStart,
+  );
+  assert.equal(byTeachingCredits[0].member.id, 'mem-riya');
+  assert.equal(byTeachingCredits[0].teachingCreditsEarned, 5);
+});
+
+

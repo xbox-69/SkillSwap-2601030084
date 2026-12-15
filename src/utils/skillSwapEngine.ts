@@ -4,9 +4,14 @@ import {
   STARTING_CREDITS,
 } from '../data/demoData';
 import {
+  AchievementId,
   AppState,
   Booking,
   CreateOfferInput,
+  GamificationStorageMap,
+  LeaderboardCategory,
+  Member,
+  MemberGamificationRecord,
   OperationResult,
   Rating,
   SkillCategory,
@@ -1738,4 +1743,845 @@ export function getMentorAnalytics(
     offerPerformance,
   };
 }
+
+export const GAMIFICATION_STORAGE_KEY = 'skillswap_gamification_v1';
+
+const DAY_MS = 24 * 60 * 60 * 1000;
+
+export const ACHIEVEMENT_IDS: ReadonlyArray<AchievementId> = [
+  'first-learner',
+  'first-mentor',
+  'expert-mentor',
+  'skill-champion',
+  'credit-master',
+  'learning-streak',
+  'top-rated',
+  'knowledge-explorer',
+  'community-hero',
+];
+
+export interface AchievementDefinition {
+  id: AchievementId;
+  title: string;
+  description: string;
+  category: 'Learning' | 'Teaching' | 'Mastery';
+  targetValue: number;
+}
+
+export const ACHIEVEMENT_DEFINITIONS: ReadonlyArray<AchievementDefinition> = [
+  {
+    id: 'first-learner',
+    title: 'First Learner',
+    description: 'Complete 1 learning session.',
+    category: 'Learning',
+    targetValue: 1,
+  },
+  {
+    id: 'first-mentor',
+    title: 'First Mentor',
+    description: 'Complete 1 teaching session.',
+    category: 'Teaching',
+    targetValue: 1,
+  },
+  {
+    id: 'expert-mentor',
+    title: 'Expert Mentor',
+    description: 'Complete 10 teaching sessions.',
+    category: 'Teaching',
+    targetValue: 10,
+  },
+  {
+    id: 'skill-champion',
+    title: 'Skill Champion',
+    description: 'Complete sessions in 5 different skills.',
+    category: 'Mastery',
+    targetValue: 5,
+  },
+  {
+    id: 'credit-master',
+    title: 'Credit Master',
+    description: 'Earn 50 teaching credits.',
+    category: 'Teaching',
+    targetValue: 50,
+  },
+  {
+    id: 'learning-streak',
+    title: 'Learning Streak',
+    description: 'Learn on 7 consecutive days.',
+    category: 'Learning',
+    targetValue: 7,
+  },
+  {
+    id: 'top-rated',
+    title: 'Top Rated',
+    description:
+      'Achieve an average mentor rating of at least 4.8 with a minimum of 5 ratings.',
+    category: 'Mastery',
+    targetValue: 5,
+  },
+  {
+    id: 'knowledge-explorer',
+    title: 'Knowledge Explorer',
+    description: 'Complete learning sessions in 3 different categories.',
+    category: 'Learning',
+    targetValue: 3,
+  },
+  {
+    id: 'community-hero',
+    title: 'Community Hero',
+    description: 'Complete 20 teaching sessions.',
+    category: 'Teaching',
+    targetValue: 20,
+  },
+];
+
+export interface AchievementStatus {
+  id: AchievementId;
+  title: string;
+  description: string;
+  category: 'Learning' | 'Teaching' | 'Mastery';
+  unlocked: boolean;
+  unlockedAt: string | null;
+  currentValue: number;
+  targetValue: number;
+  progressPercent: number;
+  progressLabel: string;
+}
+
+export interface StreakDayPoint {
+  dateKey: string;
+  label: string;
+  shortDay: string;
+  count: number;
+  isToday: boolean;
+}
+
+export interface LearningStreakSummary {
+  currentStreakDays: number;
+  longestStreakDays: number;
+  activeLearningDaysCount: number;
+  firstReach7Iso: string | null;
+  recent14Days: StreakDayPoint[];
+}
+
+export interface MemberProgressDashboard {
+  member: Member;
+  learningHistory: Booking[];
+  teachingHistory: Booking[];
+  completedLearningCount: number;
+  upcomingLearningCount: number;
+  learningHours: number;
+  completedTeachingCount: number;
+  upcomingTeachingCount: number;
+  teachingHours: number;
+  teachingCreditsEarned: number;
+  mentorAverageRating: number;
+  mentorRatingCount: number;
+  uniqueSkillsCompleted: number;
+  uniqueLearningCategories: number;
+  streak: LearningStreakSummary;
+  achievements: AchievementStatus[];
+  unlockedCount: number;
+  totalAchievements: number;
+}
+
+export interface LeaderboardEntry {
+  rank: number;
+  member: Member;
+  completedTeachingCount: number;
+  completedLearningCount: number;
+  mentorAverageRating: number;
+  mentorRatingCount: number;
+  teachingCreditsEarned: number;
+  longestLearningStreak: number;
+  unlockedAchievementsCount: number;
+}
+
+function getLocalDayIndexAndKey(isoOrMs: string | number): {
+  dayIndex: number;
+  dateKey: string;
+} {
+  const d = new Date(isoOrMs);
+  if (Number.isNaN(d.getTime())) {
+    return { dayIndex: 0, dateKey: '1970-01-01' };
+  }
+  const y = d.getFullYear();
+  const m = d.getMonth();
+  const day = d.getDate();
+  const dayIndex = Math.floor(Date.UTC(y, m, day) / DAY_MS);
+  const dateKey = `${y}-${String(m + 1).padStart(2, '0')}-${String(day).padStart(2, '0')}`;
+  return { dayIndex, dateKey };
+}
+
+export function loadGamificationMap(): GamificationStorageMap {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const raw = window.localStorage.getItem(GAMIFICATION_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    const clean: GamificationStorageMap = {};
+    for (const [memberId, val] of Object.entries(
+      parsed as Record<string, unknown>,
+    )) {
+      if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+      const rawUnlocked = (val as { unlockedAt?: unknown }).unlockedAt;
+      const unlockedAt: Partial<Record<AchievementId, string>> = {};
+      if (
+        rawUnlocked &&
+        typeof rawUnlocked === 'object' &&
+        !Array.isArray(rawUnlocked)
+      ) {
+        for (const id of ACHIEVEMENT_IDS) {
+          const ts = (rawUnlocked as Record<string, unknown>)[id];
+          if (typeof ts === 'string' && !Number.isNaN(new Date(ts).getTime())) {
+            unlockedAt[id] = ts;
+          }
+        }
+      }
+      clean[memberId] = { unlockedAt };
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export function saveGamificationMap(map: GamificationStorageMap): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(
+        GAMIFICATION_STORAGE_KEY,
+        JSON.stringify(map),
+      );
+    }
+  } catch {
+    // Ignore storage quota errors cleanly
+  }
+}
+
+export function computeLearningStreak(
+  completedLearningBookings: Booking[],
+  nowMs: number = Date.now(),
+): LearningStreakSummary {
+  const dayMap = new Map<
+    number,
+    { dateKey: string; count: number; earliestIso: string }
+  >();
+
+  const sortedBookings = completedLearningBookings
+    .slice()
+    .sort(
+      (a, b) =>
+        new Date(a.completedAt ?? a.startTime).getTime() -
+        new Date(b.completedAt ?? b.startTime).getTime(),
+    );
+
+  for (const b of sortedBookings) {
+    const ts = b.completedAt ?? b.startTime;
+    const { dayIndex, dateKey } = getLocalDayIndexAndKey(ts);
+    const existing = dayMap.get(dayIndex);
+    if (existing) {
+      existing.count += 1;
+    } else {
+      dayMap.set(dayIndex, { dateKey, count: 1, earliestIso: ts });
+    }
+  }
+
+  const sortedDayIndices = Array.from(dayMap.keys()).sort((a, b) => a - b);
+
+  let longestStreakDays = 0;
+  let currentRun = 0;
+  let firstReach7Iso: string | null = null;
+
+  for (let i = 0; i < sortedDayIndices.length; i++) {
+    if (i > 0 && sortedDayIndices[i] === sortedDayIndices[i - 1] + 1) {
+      currentRun += 1;
+    } else {
+      currentRun = 1;
+    }
+    if (currentRun > longestStreakDays) {
+      longestStreakDays = currentRun;
+    }
+    if (currentRun === 7 && !firstReach7Iso) {
+      firstReach7Iso = dayMap.get(sortedDayIndices[i])?.earliestIso ?? null;
+    }
+  }
+
+  const { dayIndex: todayIndex } = getLocalDayIndexAndKey(nowMs);
+  let currentStreakDays = 0;
+  if (sortedDayIndices.length > 0) {
+    const latestDay = sortedDayIndices[sortedDayIndices.length - 1];
+    if (latestDay >= todayIndex - 1) {
+      currentStreakDays = 1;
+      for (let i = sortedDayIndices.length - 2; i >= 0; i--) {
+        if (sortedDayIndices[i] === sortedDayIndices[i + 1] - 1) {
+          currentStreakDays += 1;
+        } else {
+          break;
+        }
+      }
+    }
+  }
+
+  const recent14Days: StreakDayPoint[] = [];
+  for (let offset = 13; offset >= 0; offset--) {
+    const dayIdx = todayIndex - offset;
+    const utcDate = new Date(dayIdx * DAY_MS);
+    const y = utcDate.getUTCFullYear();
+    const m = utcDate.getUTCMonth();
+    const d = utcDate.getUTCDate();
+    const localMid = new Date(y, m, d, 12, 0, 0);
+    const dateKey = `${y}-${String(m + 1).padStart(2, '0')}-${String(d).padStart(2, '0')}`;
+    const entry = dayMap.get(dayIdx);
+    recent14Days.push({
+      dateKey,
+      label: localMid.toLocaleDateString(undefined, {
+        month: 'short',
+        day: 'numeric',
+      }),
+      shortDay: localMid.toLocaleDateString(undefined, { weekday: 'narrow' }),
+      count: entry?.count ?? 0,
+      isToday: offset === 0,
+    });
+  }
+
+  return {
+    currentStreakDays,
+    longestStreakDays,
+    activeLearningDaysCount: sortedDayIndices.length,
+    firstReach7Iso,
+    recent14Days,
+  };
+}
+
+interface InternalAchievementEval extends AchievementStatus {
+  qualifyingTimestamp: string | null;
+}
+
+function getMentorRatingMetrics(
+  state: AppState,
+  memberId: string,
+): {
+  averageRating: number;
+  totalRatingsCount: number;
+  qualifyingTimestamp: string | null;
+} {
+  const mentorOffers = state.offers.filter((o) => o.mentorId === memberId);
+  let ratingSum = 0;
+  let totalRatingsCount = 0;
+  let latestRatingIso: string | null = null;
+  let earliestOfferIso: string | null = null;
+
+  for (const offer of mentorOffers) {
+    if (
+      !earliestOfferIso ||
+      new Date(offer.createdAt).getTime() < new Date(earliestOfferIso).getTime()
+    ) {
+      earliestOfferIso = offer.createdAt;
+    }
+    const liveRatings = state.ratings.filter((r) => r.offerId === offer.id);
+    for (const r of liveRatings) {
+      if (
+        !latestRatingIso ||
+        new Date(r.createdAt).getTime() > new Date(latestRatingIso).getTime()
+      ) {
+        latestRatingIso = r.createdAt;
+      }
+    }
+    const liveSum = liveRatings.reduce((acc, r) => acc + r.stars, 0);
+    ratingSum += offer.seededRatingSum + liveSum;
+    totalRatingsCount += offer.seededRatingCount + liveRatings.length;
+  }
+
+  const averageRating =
+    totalRatingsCount > 0 ? Number((ratingSum / totalRatingsCount).toFixed(1)) : 0;
+
+  return {
+    averageRating,
+    totalRatingsCount,
+    qualifyingTimestamp: latestRatingIso ?? earliestOfferIso,
+  };
+}
+
+function evaluateAchievementsForMember(
+  state: AppState,
+  memberId: string,
+  storedRecord: MemberGamificationRecord | undefined,
+  nowMs: number,
+): {
+  evaluations: InternalAchievementEval[];
+  streak: LearningStreakSummary;
+  completedLearning: Booking[];
+  completedTeaching: Booking[];
+  teachingCreditsEarned: number;
+  mentorAverageRating: number;
+  mentorRatingCount: number;
+  uniqueSkillsCount: number;
+  uniqueCategoriesCount: number;
+} {
+  const completedLearning = state.bookings
+    .filter((b) => b.learnerId === memberId && b.status === 'Completed')
+    .slice()
+    .sort(
+      (a, b) =>
+        new Date(a.completedAt ?? a.startTime).getTime() -
+        new Date(b.completedAt ?? b.startTime).getTime(),
+    );
+
+  const completedTeaching = state.bookings
+    .filter((b) => b.mentorId === memberId && b.status === 'Completed')
+    .slice()
+    .sort(
+      (a, b) =>
+        new Date(a.completedAt ?? a.startTime).getTime() -
+        new Date(b.completedAt ?? b.startTime).getTime(),
+    );
+
+  const completedAll = [...completedLearning, ...completedTeaching].sort(
+    (a, b) =>
+      new Date(a.completedAt ?? a.startTime).getTime() -
+      new Date(b.completedAt ?? b.startTime).getTime(),
+  );
+
+  // Unique skills completed across learning + teaching
+  const seenSkills = new Set<string>();
+  let fifthSkillIso: string | null = null;
+  for (const b of completedAll) {
+    const key = b.offerId || b.skillTitle.trim().toLowerCase();
+    if (!seenSkills.has(key)) {
+      seenSkills.add(key);
+      if (seenSkills.size === 5 && !fifthSkillIso) {
+        fifthSkillIso = b.completedAt ?? b.startTime;
+      }
+    }
+  }
+
+  // Unique learning categories
+  const seenCategories = new Set<SkillCategory>();
+  let thirdCategoryIso: string | null = null;
+  for (const b of completedLearning) {
+    if (!seenCategories.has(b.category)) {
+      seenCategories.add(b.category);
+      if (seenCategories.size === 3 && !thirdCategoryIso) {
+        thirdCategoryIso = b.completedAt ?? b.startTime;
+      }
+    }
+  }
+
+  // Teaching credits earned from ledger
+  const earningTxs = state.transactions
+    .filter((tx) => tx.memberId === memberId && tx.type === 'Earning')
+    .slice()
+    .sort(
+      (a, b) =>
+        new Date(a.createdAt).getTime() - new Date(b.createdAt).getTime(),
+    );
+  let teachingCreditsEarned = 0;
+  let fiftyCreditsIso: string | null = null;
+  for (const tx of earningTxs) {
+    teachingCreditsEarned += tx.amount;
+    if (teachingCreditsEarned >= 50 && !fiftyCreditsIso) {
+      fiftyCreditsIso = tx.createdAt;
+    }
+  }
+
+  // Streak & ratings
+  const streak = computeLearningStreak(completedLearning, nowMs);
+  const {
+    averageRating: mentorAverageRating,
+    totalRatingsCount: mentorRatingCount,
+    qualifyingTimestamp: topRatedIso,
+  } = getMentorRatingMetrics(state, memberId);
+
+  const storedUnlockedAt = storedRecord?.unlockedAt ?? {};
+  const fallbackIso = new Date(nowMs).toISOString();
+
+  const buildItem = (
+    def: AchievementDefinition,
+    unlocked: boolean,
+    currentValue: number,
+    targetValue: number,
+    progressPercent: number,
+    progressLabel: string,
+    qualifyingTimestamp: string | null,
+  ): InternalAchievementEval => {
+    const clampedPct = Math.max(0, Math.min(100, Math.round(progressPercent)));
+    const resolvedTimestamp = unlocked
+      ? (storedUnlockedAt[def.id] ?? qualifyingTimestamp ?? fallbackIso)
+      : null;
+
+    return {
+      ...def,
+      unlocked,
+      unlockedAt: resolvedTimestamp,
+      currentValue,
+      targetValue,
+      progressPercent: unlocked ? 100 : clampedPct,
+      progressLabel,
+      qualifyingTimestamp: unlocked
+        ? (qualifyingTimestamp ?? fallbackIso)
+        : null,
+    };
+  };
+
+  const evaluations: InternalAchievementEval[] = ACHIEVEMENT_DEFINITIONS.map(
+    (def) => {
+      switch (def.id) {
+        case 'first-learner': {
+          const count = completedLearning.length;
+          const unlocked = count >= 1;
+          const ts =
+            completedLearning[0]?.completedAt ??
+            completedLearning[0]?.startTime ??
+            null;
+          return buildItem(
+            def,
+            unlocked,
+            Math.min(count, 1),
+            1,
+            (Math.min(count, 1) / 1) * 100,
+            `${Math.min(count, 1)} / 1 session`,
+            ts,
+          );
+        }
+        case 'first-mentor': {
+          const count = completedTeaching.length;
+          const unlocked = count >= 1;
+          const ts =
+            completedTeaching[0]?.completedAt ??
+            completedTeaching[0]?.startTime ??
+            null;
+          return buildItem(
+            def,
+            unlocked,
+            Math.min(count, 1),
+            1,
+            (Math.min(count, 1) / 1) * 100,
+            `${Math.min(count, 1)} / 1 session`,
+            ts,
+          );
+        }
+        case 'expert-mentor': {
+          const count = completedTeaching.length;
+          const unlocked = count >= 10;
+          const ts =
+            completedTeaching[9]?.completedAt ??
+            completedTeaching[9]?.startTime ??
+            null;
+          return buildItem(
+            def,
+            unlocked,
+            Math.min(count, 10),
+            10,
+            (Math.min(count, 10) / 10) * 100,
+            `${Math.min(count, 10)} / 10 sessions`,
+            ts,
+          );
+        }
+        case 'skill-champion': {
+          const count = seenSkills.size;
+          const unlocked = count >= 5;
+          return buildItem(
+            def,
+            unlocked,
+            Math.min(count, 5),
+            5,
+            (Math.min(count, 5) / 5) * 100,
+            `${Math.min(count, 5)} / 5 skills`,
+            fifthSkillIso,
+          );
+        }
+        case 'credit-master': {
+          const unlocked = teachingCreditsEarned >= 50;
+          return buildItem(
+            def,
+            unlocked,
+            Math.min(teachingCreditsEarned, 50),
+            50,
+            (Math.min(teachingCreditsEarned, 50) / 50) * 100,
+            `${Math.min(teachingCreditsEarned, 50)} / 50 credits`,
+            fiftyCreditsIso,
+          );
+        }
+        case 'learning-streak': {
+          const days = streak.longestStreakDays;
+          const unlocked = days >= 7;
+          return buildItem(
+            def,
+            unlocked,
+            Math.min(days, 7),
+            7,
+            (Math.min(days, 7) / 7) * 100,
+            `${Math.min(days, 7)} / 7 days`,
+            streak.firstReach7Iso,
+          );
+        }
+        case 'top-rated': {
+          const unlocked =
+            mentorRatingCount >= 5 && mentorAverageRating >= 4.8;
+          const countFactor = Math.min(mentorRatingCount, 5) / 5;
+          const avgFactor =
+            mentorRatingCount > 0
+              ? Math.min(mentorAverageRating, 4.8) / 4.8
+              : 0;
+          const pct = unlocked
+            ? 100
+            : (countFactor * 0.5 + avgFactor * 0.5) * 95;
+          const ratingStr =
+            mentorRatingCount > 0 ? mentorAverageRating.toFixed(1) : '0.0';
+          return buildItem(
+            def,
+            unlocked,
+            Math.min(mentorRatingCount, 5),
+            5,
+            pct,
+            `${ratingStr} / 4.8★ · ${mentorRatingCount} / 5 ratings`,
+            topRatedIso,
+          );
+        }
+        case 'knowledge-explorer': {
+          const count = seenCategories.size;
+          const unlocked = count >= 3;
+          return buildItem(
+            def,
+            unlocked,
+            Math.min(count, 3),
+            3,
+            (Math.min(count, 3) / 3) * 100,
+            `${Math.min(count, 3)} / 3 categories`,
+            thirdCategoryIso,
+          );
+        }
+        case 'community-hero': {
+          const count = completedTeaching.length;
+          const unlocked = count >= 20;
+          const ts =
+            completedTeaching[19]?.completedAt ??
+            completedTeaching[19]?.startTime ??
+            null;
+          return buildItem(
+            def,
+            unlocked,
+            Math.min(count, 20),
+            20,
+            (Math.min(count, 20) / 20) * 100,
+            `${Math.min(count, 20)} / 20 sessions`,
+            ts,
+          );
+        }
+      }
+    },
+  );
+
+  return {
+    evaluations,
+    streak,
+    completedLearning,
+    completedTeaching,
+    teachingCreditsEarned,
+    mentorAverageRating,
+    mentorRatingCount,
+    uniqueSkillsCount: seenSkills.size,
+    uniqueCategoriesCount: seenCategories.size,
+  };
+}
+
+export function syncGamificationMap(
+  state: AppState,
+  currentMap: GamificationStorageMap,
+  nowMs: number = Date.now(),
+): {
+  map: GamificationStorageMap;
+  newlyUnlockedForSelectedMember: AchievementStatus[];
+} {
+  const nextMap: GamificationStorageMap = {};
+  const newlyUnlockedForSelectedMember: AchievementStatus[] = [];
+
+  for (const member of state.members) {
+    const prevRecord = currentMap[member.id];
+    const prevUnlocked = prevRecord?.unlockedAt ?? {};
+    const { evaluations } = evaluateAchievementsForMember(
+      state,
+      member.id,
+      prevRecord,
+      nowMs,
+    );
+
+    const nextUnlocked: Partial<Record<AchievementId, string>> = {};
+    for (const item of evaluations) {
+      if (item.unlocked) {
+        const existingTs = prevUnlocked[item.id];
+        const finalTs = existingTs ?? item.unlockedAt ?? new Date(nowMs).toISOString();
+        nextUnlocked[item.id] = finalTs;
+
+        if (!existingTs && member.id === state.selectedMemberId) {
+          newlyUnlockedForSelectedMember.push({
+            id: item.id,
+            title: item.title,
+            description: item.description,
+            category: item.category,
+            unlocked: true,
+            unlockedAt: finalTs,
+            currentValue: item.currentValue,
+            targetValue: item.targetValue,
+            progressPercent: 100,
+            progressLabel: item.progressLabel,
+          });
+        }
+      }
+    }
+
+    nextMap[member.id] = { unlockedAt: nextUnlocked };
+  }
+
+  return { map: nextMap, newlyUnlockedForSelectedMember };
+}
+
+export function getMemberProgress(
+  state: AppState,
+  memberId: string,
+  gamificationMap: GamificationStorageMap,
+  nowMs: number = Date.now(),
+): MemberProgressDashboard {
+  const member =
+    state.members.find((m) => m.id === memberId) ?? state.members[0];
+  const storedRecord = gamificationMap[member.id];
+
+  const evalResult = evaluateAchievementsForMember(
+    state,
+    member.id,
+    storedRecord,
+    nowMs,
+  );
+
+  const learningHistory = state.bookings
+    .filter((b) => b.learnerId === member.id)
+    .slice()
+    .sort(
+      (a, b) =>
+        new Date(b.startTime).getTime() - new Date(a.startTime).getTime(),
+    );
+
+  const teachingHistory = state.bookings
+    .filter((b) => b.mentorId === member.id)
+    .slice()
+    .sort(
+      (a, b) =>
+        new Date(b.startTime).getTime() - new Date(a.startTime).getTime(),
+    );
+
+  const upcomingLearningCount = learningHistory.filter(
+    (b) => b.status === 'Booked',
+  ).length;
+  const upcomingTeachingCount = teachingHistory.filter(
+    (b) => b.status === 'Booked',
+  ).length;
+
+  const learningMinutes = evalResult.completedLearning.reduce(
+    (acc, b) => acc + b.durationMinutes,
+    0,
+  );
+  const teachingMinutes = evalResult.completedTeaching.reduce(
+    (acc, b) => acc + b.durationMinutes,
+    0,
+  );
+
+  const achievements: AchievementStatus[] = evalResult.evaluations.map(
+    ({ qualifyingTimestamp: _qt, ...rest }) => rest,
+  );
+  const unlockedCount = achievements.filter((a) => a.unlocked).length;
+
+  return {
+    member,
+    learningHistory,
+    teachingHistory,
+    completedLearningCount: evalResult.completedLearning.length,
+    upcomingLearningCount,
+    learningHours: Number((learningMinutes / 60).toFixed(1)),
+    completedTeachingCount: evalResult.completedTeaching.length,
+    upcomingTeachingCount,
+    teachingHours: Number((teachingMinutes / 60).toFixed(1)),
+    teachingCreditsEarned: evalResult.teachingCreditsEarned,
+    mentorAverageRating: evalResult.mentorAverageRating,
+    mentorRatingCount: evalResult.mentorRatingCount,
+    uniqueSkillsCompleted: evalResult.uniqueSkillsCount,
+    uniqueLearningCategories: evalResult.uniqueCategoriesCount,
+    streak: evalResult.streak,
+    achievements,
+    unlockedCount,
+    totalAchievements: achievements.length,
+  };
+}
+
+export function getCommunityLeaderboard(
+  state: AppState,
+  category: LeaderboardCategory,
+  gamificationMap: GamificationStorageMap = {},
+  nowMs: number = Date.now(),
+): LeaderboardEntry[] {
+  const entries = state.members.map((member) => {
+    const evalResult = evaluateAchievementsForMember(
+      state,
+      member.id,
+      gamificationMap[member.id],
+      nowMs,
+    );
+    return {
+      member,
+      completedTeachingCount: evalResult.completedTeaching.length,
+      completedLearningCount: evalResult.completedLearning.length,
+      mentorAverageRating: evalResult.mentorAverageRating,
+      mentorRatingCount: evalResult.mentorRatingCount,
+      teachingCreditsEarned: evalResult.teachingCreditsEarned,
+      longestLearningStreak: evalResult.streak.longestStreakDays,
+      unlockedAchievementsCount: evalResult.evaluations.filter(
+        (a) => a.unlocked,
+      ).length,
+    };
+  });
+
+  entries.sort((a, b) => {
+    switch (category) {
+      case 'teaching-sessions':
+        return (
+          b.completedTeachingCount - a.completedTeachingCount ||
+          b.teachingCreditsEarned - a.teachingCreditsEarned ||
+          b.mentorAverageRating - a.mentorAverageRating ||
+          a.member.name.localeCompare(b.member.name)
+        );
+      case 'learning-sessions':
+        return (
+          b.completedLearningCount - a.completedLearningCount ||
+          b.longestLearningStreak - a.longestLearningStreak ||
+          b.unlockedAchievementsCount - a.unlockedAchievementsCount ||
+          a.member.name.localeCompare(b.member.name)
+        );
+      case 'mentor-ratings':
+        return (
+          (b.mentorRatingCount > 0 ? 1 : 0) -
+            (a.mentorRatingCount > 0 ? 1 : 0) ||
+          b.mentorAverageRating - a.mentorAverageRating ||
+          b.mentorRatingCount - a.mentorRatingCount ||
+          b.completedTeachingCount - a.completedTeachingCount ||
+          a.member.name.localeCompare(b.member.name)
+        );
+      case 'teaching-credits':
+        return (
+          b.teachingCreditsEarned - a.teachingCreditsEarned ||
+          b.completedTeachingCount - a.completedTeachingCount ||
+          b.mentorAverageRating - a.mentorAverageRating ||
+          a.member.name.localeCompare(b.member.name)
+        );
+    }
+  });
+
+  return entries.map((entry, idx) => ({
+    rank: idx + 1,
+    ...entry,
+  }));
+}
+
 

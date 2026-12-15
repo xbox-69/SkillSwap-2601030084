@@ -127,3 +127,27 @@ export interface OperationResult<T = AppState> {
   message?: string;
   bookingId?: string;
 }
+
+export type AchievementId =
+  | 'first-learner'
+  | 'first-mentor'
+  | 'expert-mentor'
+  | 'skill-champion'
+  | 'credit-master'
+  | 'learning-streak'
+  | 'top-rated'
+  | 'knowledge-explorer'
+  | 'community-hero';
+
+export type LeaderboardCategory =
+  | 'teaching-sessions'
+  | 'learning-sessions'
+  | 'mentor-ratings'
+  | 'teaching-credits';
+
+export interface MemberGamificationRecord {
+  unlockedAt: Partial<Record<AchievementId, string>>;
+}
+
+export type GamificationStorageMap = Record<string, MemberGamificationRecord>;
+

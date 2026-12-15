@@ -2,6 +2,7 @@ import { useMemo, useState } from 'react';
 import {
   ArrowLeftRight,
   ArrowRight,
+  Award,
   BookOpen,
   CalendarClock,
   CheckCircle2,
@@ -9,10 +10,12 @@ import {
   Clock,
   Coins,
   Compass,
+  Flame,
   GraduationCap,
   ShieldCheck,
   Sparkles,
   Star,
+  Trophy,
   Users,
   Wallet,
 } from 'lucide-react';
@@ -23,7 +26,9 @@ import {
   getPlatformStats,
   isOfferActive,
 } from '../utils/skillSwapEngine';
+import { AchievementBadgeEmblem } from './AchievementBadgeEmblem';
 import { BookingModal } from './BookingModal';
+import { CommunityLeaderboard } from './CommunityLeaderboard';
 
 interface FaqItem {
   question: string;
@@ -54,7 +59,14 @@ const FAQ_ITEMS: FaqItem[] = [
 ];
 
 export function LandingPage() {
-  const { state, currentMember, currentBalance, setActivePage } = useSkillSwap();
+  const {
+    state,
+    currentMember,
+    currentBalance,
+    memberProgress,
+    setActivePage,
+    openSessionsTab,
+  } = useSkillSwap();
   const [selectedOffer, setSelectedOffer] = useState<SkillOffer | null>(null);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
   const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
@@ -704,6 +716,109 @@ export function LandingPage() {
               verified by transparent 1–5 star ratings on completed sessions.
             </p>
           </div>
+        </div>
+      </section>
+
+      {/* 5b. Member Progress & Community Leaderboard Preview */}
+      <section
+        id="community-gamification"
+        aria-label="Member progress and community leaderboard"
+        className="scroll-mt-20 grid grid-cols-1 lg:grid-cols-12 gap-6 items-stretch"
+      >
+        <div className="lg:col-span-5 rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 flex flex-col justify-between gap-5">
+          <div className="space-y-4">
+            <div className="flex items-center justify-between gap-2">
+              <span className="inline-flex items-center gap-1.5 text-xs font-semibold text-[#4F46E5] dark:text-indigo-400">
+                <Award className="h-4 w-4" aria-hidden="true" />
+                <span>Milestones &amp; Streaks</span>
+              </span>
+              <span className="font-mono text-xs font-semibold text-slate-600 dark:text-slate-300 tabular-nums">
+                {memberProgress.unlockedCount} / {memberProgress.totalAchievements}{' '}
+                unlocked
+              </span>
+            </div>
+
+            <div>
+              <h2 className="text-xl sm:text-2xl font-bold tracking-tight text-slate-900 dark:text-white">
+                {currentMember.name}&apos;s Progress
+              </h2>
+              <p className="mt-1 text-xs sm:text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
+                Complete learning and teaching sessions to unlock all 9 SkillSwap badges and climb the peer leaderboard—without altering credit ledger rules.
+              </p>
+            </div>
+
+            <div className="grid grid-cols-2 gap-3 pt-1">
+              <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-950/60 p-3.5">
+                <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                  <Flame className="h-3.5 w-3.5 text-orange-500" aria-hidden="true" />
+                  <span>Learning Streak</span>
+                </div>
+                <p className="mt-1 font-mono text-lg font-bold text-slate-900 dark:text-white tabular-nums">
+                  {memberProgress.streak.currentStreakDays}{' '}
+                  <span className="text-xs font-sans font-medium text-slate-500 dark:text-slate-400">
+                    {memberProgress.streak.currentStreakDays === 1 ? 'day' : 'days'}
+                  </span>
+                </p>
+              </div>
+
+              <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-950/60 p-3.5">
+                <div className="flex items-center gap-1.5 text-xs text-slate-500 dark:text-slate-400">
+                  <Trophy className="h-3.5 w-3.5 text-[#10B981]" aria-hidden="true" />
+                  <span>Completed</span>
+                </div>
+                <p className="mt-1 font-mono text-lg font-bold text-slate-900 dark:text-white tabular-nums">
+                  {memberProgress.completedLearningCount +
+                    memberProgress.completedTeachingCount}{' '}
+                  <span className="text-xs font-sans font-medium text-slate-500 dark:text-slate-400">
+                    sessions
+                  </span>
+                </p>
+              </div>
+            </div>
+
+            <div className="flex items-center gap-2 overflow-x-auto pb-1">
+              {memberProgress.achievements.slice(0, 6).map((ach) => (
+                <div
+                  key={ach.id}
+                  title={`${ach.title}: ${ach.unlocked ? 'Unlocked' : ach.progressLabel}`}
+                  className="shrink-0"
+                >
+                  <AchievementBadgeEmblem
+                    id={ach.id}
+                    unlocked={ach.unlocked}
+                    size="sm"
+                  />
+                </div>
+              ))}
+            </div>
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2.5 pt-2 border-t border-slate-100 dark:border-slate-800">
+            <button
+              type="button"
+              data-testid="landing-view-progress-btn"
+              onClick={() => openSessionsTab('progress')}
+              className="inline-flex items-center gap-1.5 rounded-xl bg-[#6366F1] px-4 py-2 text-xs font-semibold text-white hover:bg-[#4F46E5] transition-colors whitespace-nowrap shrink-0"
+            >
+              <span>View Progress &amp; Badges</span>
+              <ArrowRight className="h-3.5 w-3.5" aria-hidden="true" />
+            </button>
+            <button
+              type="button"
+              data-testid="landing-view-leaderboard-btn"
+              onClick={() => openSessionsTab('leaderboard')}
+              className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-800 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-700 transition-colors whitespace-nowrap shrink-0"
+            >
+              <span>Full Leaderboard</span>
+            </button>
+          </div>
+        </div>
+
+        <div className="lg:col-span-7">
+          <CommunityLeaderboard
+            compact={true}
+            onViewFullLeaderboard={() => openSessionsTab('leaderboard')}
+          />
         </div>
       </section>
 

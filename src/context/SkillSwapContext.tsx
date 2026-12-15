@@ -12,27 +12,35 @@ import {
   AppPage,
   AppState,
   CreateOfferInput,
+  GamificationStorageMap,
   Member,
   OperationResult,
   UpdateOfferInput,
 } from '../types/skillswap';
 import {
+  AchievementStatus,
   addSlotsToOffer as engineAddSlotsToOffer,
   bookSession as engineBookSession,
   calculateMemberBalance,
   cancelBooking as engineCancelBooking,
   completeBooking as engineCompleteBooking,
   createSkillOffer as engineCreateSkillOffer,
+  GAMIFICATION_STORAGE_KEY,
   generateId,
+  getMemberProgress,
   getWalletSummary,
   isValidAppState,
+  loadGamificationMap,
   loadPersistedState,
   loadWishlistMap,
+  MemberProgressDashboard,
   removeUnbookedSlot as engineRemoveUnbookedSlot,
+  saveGamificationMap,
   savePersistedState,
   saveWishlistMap,
   STORAGE_KEY,
   submitRating as engineSubmitRating,
+  syncGamificationMap,
   toggleSkillOfferActive as engineToggleSkillOfferActive,
   updateSkillOffer as engineUpdateSkillOffer,
   WalletSummary,
@@ -41,6 +49,7 @@ import {
 } from '../utils/skillSwapEngine';
 
 export type ThemeMode = 'light' | 'dark';
+export type SessionsViewTab = 'sessions' | 'progress' | 'leaderboard';
 
 export const THEME_STORAGE_KEY = 'skillswap_theme_v1';
 
@@ -56,8 +65,15 @@ interface SkillSwapContextValue {
   currentMember: Member;
   currentBalance: number;
   walletSummary: WalletSummary;
+  gamificationMap: GamificationStorageMap;
+  memberProgress: MemberProgressDashboard;
+  celebratingAchievements: AchievementStatus[];
+  dismissCelebration: () => void;
   activePage: AppPage;
   setActivePage: (page: AppPage) => void;
+  sessionsViewTab: SessionsViewTab;
+  setSessionsViewTab: (tab: SessionsViewTab) => void;
+  openSessionsTab: (tab: SessionsViewTab) => void;
   theme: ThemeMode;
   toggleTheme: () => void;
   selectMember: (memberId: string) => void;
@@ -138,8 +154,23 @@ function getInitialTheme(): ThemeMode {
 }
 
 export function SkillSwapProvider({ children }: { children: React.ReactNode }) {
-  const [state, setState] = useState<AppState>(() => loadPersistedState());
+  const initialBoot = useMemo(() => {
+    const initialState = loadPersistedState();
+    const existingGamification = loadGamificationMap();
+    const synced = syncGamificationMap(initialState, existingGamification);
+    saveGamificationMap(synced.map);
+    return { initialState, initialGamification: synced.map };
+  }, []);
+
+  const [state, setState] = useState<AppState>(initialBoot.initialState);
+  const [gamificationMap, setGamificationMap] =
+    useState<GamificationStorageMap>(initialBoot.initialGamification);
+  const [celebratingAchievements, setCelebratingAchievements] = useState<
+    AchievementStatus[]
+  >([]);
   const [activePage, setActivePageState] = useState<AppPage>(parseInitialPage);
+  const [sessionsViewTab, setSessionsViewTab] =
+    useState<SessionsViewTab>('sessions');
   const [theme, setTheme] = useState<ThemeMode>(getInitialTheme);
   const [wishlistByMember, setWishlistByMember] = useState<WishlistByMember>(() =>
     loadWishlistMap(),
@@ -185,6 +216,18 @@ export function SkillSwapProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const openSessionsTab = useCallback(
+    (tab: SessionsViewTab) => {
+      setSessionsViewTab(tab);
+      setActivePage('sessions');
+    },
+    [setActivePage],
+  );
+
+  const dismissCelebration = useCallback(() => {
+    setCelebratingAchievements([]);
+  }, []);
+
   // Sync activePage with URL hash changes (back/forward or direct hash navigation)
   useEffect(() => {
     const handleHashChange = () => {
@@ -205,11 +248,18 @@ export function SkillSwapProvider({ children }: { children: React.ReactNode }) {
         setWishlistByMember(loadWishlistMap());
         return;
       }
+      if (event.key === GAMIFICATION_STORAGE_KEY) {
+        setGamificationMap(loadGamificationMap());
+        return;
+      }
       if (event.key !== STORAGE_KEY || !event.newValue) return;
       try {
         const parsed = JSON.parse(event.newValue);
         if (isValidAppState(parsed)) {
           setState(parsed);
+          const synced = syncGamificationMap(parsed, loadGamificationMap());
+          saveGamificationMap(synced.map);
+          setGamificationMap(synced.map);
         }
       } catch {
         // Ignore malformed external writes
@@ -231,6 +281,15 @@ export function SkillSwapProvider({ children }: { children: React.ReactNode }) {
         if (result.ok && result.state) {
           savePersistedState(result.state);
           setState(result.state);
+          const synced = syncGamificationMap(
+            result.state,
+            loadGamificationMap(),
+          );
+          saveGamificationMap(synced.map);
+          setGamificationMap(synced.map);
+          if (synced.newlyUnlockedForSelectedMember.length > 0) {
+            setCelebratingAchievements(synced.newlyUnlockedForSelectedMember);
+          }
           if (result.message) {
             notify({ type: 'success', title: 'Success', description: result.message });
           }
@@ -359,6 +418,10 @@ export function SkillSwapProvider({ children }: { children: React.ReactNode }) {
     const fresh = createInitialDemoState();
     savePersistedState(fresh);
     setState(fresh);
+    const synced = syncGamificationMap(fresh, {});
+    saveGamificationMap(synced.map);
+    setGamificationMap(synced.map);
+    setCelebratingAchievements([]);
     const emptyWishlist: WishlistByMember = {};
     saveWishlistMap(emptyWishlist);
     setWishlistByMember(emptyWishlist);
@@ -422,14 +485,26 @@ export function SkillSwapProvider({ children }: { children: React.ReactNode }) {
     [currentMember.id, state.transactions],
   );
 
+  const memberProgress = useMemo(
+    () => getMemberProgress(state, currentMember.id, gamificationMap),
+    [state, currentMember.id, gamificationMap],
+  );
+
   const value = useMemo<SkillSwapContextValue>(
     () => ({
       state,
       currentMember,
       currentBalance,
       walletSummary,
+      gamificationMap,
+      memberProgress,
+      celebratingAchievements,
+      dismissCelebration,
       activePage,
       setActivePage,
+      sessionsViewTab,
+      setSessionsViewTab,
+      openSessionsTab,
       theme,
       toggleTheme,
       selectMember,
@@ -454,8 +529,14 @@ export function SkillSwapProvider({ children }: { children: React.ReactNode }) {
       currentMember,
       currentBalance,
       walletSummary,
+      gamificationMap,
+      memberProgress,
+      celebratingAchievements,
+      dismissCelebration,
       activePage,
       setActivePage,
+      sessionsViewTab,
+      openSessionsTab,
       theme,
       toggleTheme,
       selectMember,

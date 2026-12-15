@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useState } from 'react';
 import {
+  Award,
   BookOpen,
   CalendarCheck2,
   CheckCircle2,
@@ -28,6 +29,7 @@ export function MentorDeskPage() {
   const {
     state,
     currentMember,
+    openSessionsTab,
     createOffer,
     updateOffer,
     completeBooking,
@@ -157,6 +159,16 @@ export function MentorDeskPage() {
               );
             })}
           </div>
+
+          <button
+            type="button"
+            data-testid="mentor-progress-btn"
+            onClick={() => openSessionsTab('progress')}
+            className="inline-flex items-center gap-1.5 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3.5 py-2.5 text-xs sm:text-sm font-semibold text-slate-700 dark:text-slate-200 hover:border-[#6366F1]/50 hover:text-[#4F46E5] dark:hover:text-indigo-300 transition-colors whitespace-nowrap shrink-0"
+          >
+            <Award className="h-4 w-4 text-[#6366F1] dark:text-indigo-400" aria-hidden="true" />
+            <span>Progress &amp; Badges</span>
+          </button>
 
           <button
             type="button"
