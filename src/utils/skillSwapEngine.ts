@@ -5,6 +5,7 @@ import {
 } from '../data/demoData';
 import {
   AchievementId,
+  AppPage,
   AppState,
   Booking,
   CreateOfferInput,
@@ -12,6 +13,8 @@ import {
   LeaderboardCategory,
   Member,
   MemberGamificationRecord,
+  MemberPreferences,
+  MemberPreferencesMap,
   OperationResult,
   Rating,
   SkillCategory,
@@ -41,11 +44,41 @@ export const STORAGE_KEY = 'skillswap_platform_state_v1';
 export const TWO_HOURS_MS = 2 * 60 * 60 * 1000;
 export const MAX_ACTIVE_BOOKINGS = 3;
 
+export const MAX_TITLE_LENGTH = 120;
+export const MAX_DESCRIPTION_LENGTH = 1500;
+export const MAX_COMMENT_LENGTH = 500;
+export const MAX_SLOTS_PER_BATCH = 50;
+
+const UNSAFE_CONTROL_RE = /[\u0000-\u0008\u000B\u000C\u000E-\u001F\u007F]/g;
+
+export function sanitizeText(
+  value: string,
+  options: { multiline?: boolean; maxLength?: number } = {},
+): string {
+  const { multiline = false } = options;
+  const cleaned = multiline
+    ? value.replace(/\r\n?/g, '\n').replace(UNSAFE_CONTROL_RE, '')
+    : value.replace(/[\r\n\t]+/g, ' ').replace(UNSAFE_CONTROL_RE, '');
+  return cleaned.trim();
+}
+
 export function generateId(prefix: string): string {
   if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
     return `${prefix}-${crypto.randomUUID().slice(0, 8)}`;
   }
   return `${prefix}-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+}
+
+export function generateUniqueId(
+  prefix: string,
+  existingIds: Iterable<string> = [],
+): string {
+  const used = existingIds instanceof Set ? existingIds : new Set(existingIds);
+  let candidate = generateId(prefix);
+  while (used.has(candidate)) {
+    candidate = generateId(prefix);
+  }
+  return candidate;
 }
 
 export function calculateMemberBalance(
@@ -264,7 +297,14 @@ export function bookSession(
     }
   }
 
-  const bookingId = generateId('bk');
+  const bookingId = generateUniqueId(
+    'bk',
+    state.bookings.map((b) => b.id),
+  );
+  const txId = generateUniqueId(
+    'tx',
+    state.transactions.map((t) => t.id),
+  );
   const createdAt = new Date(nowMs).toISOString();
 
   const newBooking: Booking = {
@@ -286,7 +326,7 @@ export function bookSession(
   };
 
   const newTransaction: Transaction = {
-    id: generateId('tx'),
+    id: txId,
     memberId: learner.id,
     type: 'Booking',
     amount: -offer.creditCost,
@@ -366,7 +406,10 @@ export function cancelBooking(
   );
 
   const refundTx: Transaction = {
-    id: generateId('tx'),
+    id: generateUniqueId(
+      'tx',
+      state.transactions.map((t) => t.id),
+    ),
     memberId: booking.learnerId,
     type: 'Refund',
     amount: refundAmount,
@@ -448,10 +491,10 @@ export function completeBooking(
       : b,
   );
 
-  let txId = generateId('tx');
-  while (state.transactions.some((tx) => tx.id === txId)) {
-    txId = generateId('tx');
-  }
+  const txId = generateUniqueId(
+    'tx',
+    state.transactions.map((tx) => tx.id),
+  );
 
   const earningTx: Transaction = {
     id: txId,
@@ -506,13 +549,24 @@ export function submitRating(
     return { ok: false, error: 'You have already submitted a rating for this session.' };
   }
 
+  const cleanComment = sanitizeText(comment, { multiline: true });
+  if (cleanComment.length > MAX_COMMENT_LENGTH) {
+    return {
+      ok: false,
+      error: `Review comment must be ${MAX_COMMENT_LENGTH} characters or fewer.`,
+    };
+  }
+
   const newRating: Rating = {
-    id: generateId('rat'),
+    id: generateUniqueId(
+      'rat',
+      state.ratings.map((r) => r.id),
+    ),
     bookingId,
     offerId: booking.offerId,
     learnerId,
     stars,
-    comment: comment.trim() || undefined,
+    comment: cleanComment || undefined,
     createdAt: new Date(nowMs).toISOString(),
   };
 
@@ -558,8 +612,8 @@ export function createSkillOffer(
     return { ok: false, error: 'Selected mentor account was not found.' };
   }
 
-  const title = input.title.trim();
-  const description = input.description.trim();
+  const title = sanitizeText(input.title);
+  const description = sanitizeText(input.description, { multiline: true });
   const category = input.category;
   const level = input.level;
   const durationMinutes = input.durationMinutes;
@@ -572,10 +626,24 @@ export function createSkillOffer(
     };
   }
 
+  if (title.length > MAX_TITLE_LENGTH) {
+    return {
+      ok: false,
+      error: `Skill title must be ${MAX_TITLE_LENGTH} characters or fewer.`,
+    };
+  }
+
   if (!description) {
     return {
       ok: false,
       error: 'Description is required and cannot be empty.',
+    };
+  }
+
+  if (description.length > MAX_DESCRIPTION_LENGTH) {
+    return {
+      ok: false,
+      error: `Description must be ${MAX_DESCRIPTION_LENGTH} characters or fewer.`,
     };
   }
 
@@ -600,6 +668,13 @@ export function createSkillOffer(
 
   if (!input.slotStartTimes || input.slotStartTimes.length === 0) {
     return { ok: false, error: 'Please add at least one valid future time slot.' };
+  }
+
+  if (input.slotStartTimes.length > MAX_SLOTS_PER_BATCH) {
+    return {
+      ok: false,
+      error: `You can add at most ${MAX_SLOTS_PER_BATCH} availability slots at a time.`,
+    };
   }
 
   const parsedTimes: { startMs: number; iso: string }[] = [];
@@ -644,7 +719,10 @@ export function createSkillOffer(
     }
   }
 
-  const offerId = generateId('off');
+  const offerId = generateUniqueId(
+    'off',
+    state.offers.map((o) => o.id),
+  );
   const createdAt = new Date(nowMs).toISOString();
 
   const newOffer: SkillOffer = {
@@ -665,12 +743,17 @@ export function createSkillOffer(
     createdAt,
   };
 
-  const newSlots: TimeSlot[] = sortedTimes.map((item) => ({
-    id: generateId('slot'),
-    offerId,
-    startTime: item.iso,
-    isBooked: false,
-  }));
+  const usedSlotIds = new Set(state.slots.map((s) => s.id));
+  const newSlots: TimeSlot[] = sortedTimes.map((item) => {
+    const slotId = generateUniqueId('slot', usedSlotIds);
+    usedSlotIds.add(slotId);
+    return {
+      id: slotId,
+      offerId,
+      startTime: item.iso,
+      isBooked: false,
+    };
+  });
 
   const nextState: AppState = {
     ...state,
@@ -700,8 +783,8 @@ export function updateSkillOffer(
     return { ok: false, error: 'Only the mentor who owns this offer can edit it.' };
   }
 
-  const title = input.title.trim();
-  const description = input.description.trim();
+  const title = sanitizeText(input.title);
+  const description = sanitizeText(input.description, { multiline: true });
   const category = input.category;
   const level = input.level;
   const durationMinutes = input.durationMinutes;
@@ -710,8 +793,20 @@ export function updateSkillOffer(
   if (!title) {
     return { ok: false, error: 'Skill title is required and cannot be empty.' };
   }
+  if (title.length > MAX_TITLE_LENGTH) {
+    return {
+      ok: false,
+      error: `Skill title must be ${MAX_TITLE_LENGTH} characters or fewer.`,
+    };
+  }
   if (!description) {
     return { ok: false, error: 'Description is required and cannot be empty.' };
+  }
+  if (description.length > MAX_DESCRIPTION_LENGTH) {
+    return {
+      ok: false,
+      error: `Description must be ${MAX_DESCRIPTION_LENGTH} characters or fewer.`,
+    };
   }
   if (!VALID_CATEGORIES.includes(category)) {
     return { ok: false, error: 'Please select a valid skill category.' };
@@ -841,6 +936,12 @@ export function addSlotsToOffer(
   if (!slotStartTimes || slotStartTimes.length === 0) {
     return { ok: false, error: 'Please provide at least one future time slot.' };
   }
+  if (slotStartTimes.length > MAX_SLOTS_PER_BATCH) {
+    return {
+      ok: false,
+      error: `You can add at most ${MAX_SLOTS_PER_BATCH} availability slots at a time.`,
+    };
+  }
 
   const parsedTimes: { startMs: number; iso: string }[] = [];
   for (const rawTime of slotStartTimes) {
@@ -906,12 +1007,17 @@ export function addSlotsToOffer(
     }
   }
 
-  const createdSlots: TimeSlot[] = sortedNew.map((item) => ({
-    id: generateId('slot'),
-    offerId,
-    startTime: item.iso,
-    isBooked: false,
-  }));
+  const usedSlotIds = new Set(state.slots.map((s) => s.id));
+  const createdSlots: TimeSlot[] = sortedNew.map((item) => {
+    const slotId = generateUniqueId('slot', usedSlotIds);
+    usedSlotIds.add(slotId);
+    return {
+      id: slotId,
+      offerId,
+      startTime: item.iso,
+      isBooked: false,
+    };
+  });
 
   return {
     ok: true,
@@ -967,12 +1073,20 @@ export function removeUnbookedSlot(
   };
 }
 
+function isNonEmptyString(value: unknown): value is string {
+  return typeof value === 'string' && value.trim().length > 0;
+}
+
+function isValidIsoTimestamp(value: unknown): value is string {
+  return isNonEmptyString(value) && !Number.isNaN(Date.parse(value));
+}
+
 export function isValidAppState(candidate: unknown): candidate is AppState {
   if (!candidate || typeof candidate !== 'object') return false;
   const s = candidate as Partial<AppState>;
   if (
     s.schemaVersion !== SCHEMA_VERSION ||
-    typeof s.selectedMemberId !== 'string' ||
+    !isNonEmptyString(s.selectedMemberId) ||
     !Array.isArray(s.members) ||
     s.members.length < 5 ||
     !Array.isArray(s.offers) ||
@@ -984,59 +1098,185 @@ export function isValidAppState(candidate: unknown): candidate is AppState {
     return false;
   }
 
-  const validMembers = s.members.every(
-    (m) => m && typeof m.id === 'string' && typeof m.name === 'string',
-  );
-  const selectedMemberExists = s.members.some(
-    (m) => m.id === s.selectedMemberId,
-  );
-  const validOffers = s.offers.every(
-    (o) =>
-      o &&
-      typeof o.id === 'string' &&
-      typeof o.mentorId === 'string' &&
-      typeof o.creditCost === 'number',
-  );
-  const validSlots = s.slots.every(
-    (sl) =>
-      sl &&
-      typeof sl.id === 'string' &&
-      typeof sl.offerId === 'string' &&
-      typeof sl.startTime === 'string',
-  );
-  const validBookings = s.bookings.every(
-    (b) =>
-      b &&
-      typeof b.id === 'string' &&
-      typeof b.offerId === 'string' &&
-      typeof b.slotId === 'string' &&
-      typeof b.status === 'string',
-  );
-  const validTransactions = s.transactions.every(
-    (t) =>
-      t &&
-      typeof t.id === 'string' &&
-      typeof t.memberId === 'string' &&
-      typeof t.amount === 'number' &&
-      Number.isFinite(t.amount),
-  );
-  const validRatings = s.ratings.every(
-    (r) =>
-      r &&
-      typeof r.id === 'string' &&
-      typeof r.bookingId === 'string' &&
-      typeof r.stars === 'number',
-  );
+  const memberIds = new Set<string>();
+  for (const m of s.members) {
+    if (
+      !m ||
+      !isNonEmptyString(m.id) ||
+      !isNonEmptyString(m.name) ||
+      memberIds.has(m.id)
+    ) {
+      return false;
+    }
+    memberIds.add(m.id);
+  }
+  if (!memberIds.has(s.selectedMemberId)) {
+    return false;
+  }
 
-  return (
-    validMembers &&
-    selectedMemberExists &&
-    validOffers &&
-    validSlots &&
-    validBookings &&
-    validTransactions &&
-    validRatings
-  );
+  const offerIds = new Set<string>();
+  for (const o of s.offers) {
+    if (
+      !o ||
+      !isNonEmptyString(o.id) ||
+      offerIds.has(o.id) ||
+      !isNonEmptyString(o.mentorId) ||
+      !memberIds.has(o.mentorId) ||
+      !isNonEmptyString(o.title) ||
+      !isNonEmptyString(o.description) ||
+      !isNonEmptyString(o.mentorName) ||
+      !VALID_CATEGORIES.includes(o.category) ||
+      !VALID_LEVELS.includes(o.level) ||
+      (o.durationMinutes !== 30 && o.durationMinutes !== 60) ||
+      !Number.isInteger(o.creditCost) ||
+      o.creditCost < 1 ||
+      o.creditCost > 5 ||
+      typeof o.averageRating !== 'number' ||
+      !Number.isFinite(o.averageRating) ||
+      o.averageRating < 0 ||
+      o.averageRating > 5 ||
+      !Number.isInteger(o.ratingCount) ||
+      o.ratingCount < 0 ||
+      !Number.isInteger(o.seededRatingSum) ||
+      o.seededRatingSum < 0 ||
+      !Number.isInteger(o.seededRatingCount) ||
+      o.seededRatingCount < 0 ||
+      (o.isActive !== undefined && typeof o.isActive !== 'boolean') ||
+      !isValidIsoTimestamp(o.createdAt)
+    ) {
+      return false;
+    }
+    offerIds.add(o.id);
+  }
+
+  const slotIds = new Set<string>();
+  for (const sl of s.slots) {
+    if (
+      !sl ||
+      !isNonEmptyString(sl.id) ||
+      slotIds.has(sl.id) ||
+      !isNonEmptyString(sl.offerId) ||
+      !offerIds.has(sl.offerId) ||
+      !isValidIsoTimestamp(sl.startTime) ||
+      typeof sl.isBooked !== 'boolean'
+    ) {
+      return false;
+    }
+    slotIds.add(sl.id);
+  }
+
+  const bookingIds = new Set<string>();
+  for (const b of s.bookings) {
+    if (
+      !b ||
+      !isNonEmptyString(b.id) ||
+      bookingIds.has(b.id) ||
+      !isNonEmptyString(b.offerId) ||
+      !offerIds.has(b.offerId) ||
+      !isNonEmptyString(b.slotId) ||
+      !slotIds.has(b.slotId) ||
+      !isNonEmptyString(b.mentorId) ||
+      !memberIds.has(b.mentorId) ||
+      !isNonEmptyString(b.learnerId) ||
+      !memberIds.has(b.learnerId) ||
+      b.mentorId === b.learnerId ||
+      !isNonEmptyString(b.skillTitle) ||
+      !VALID_CATEGORIES.includes(b.category) ||
+      (b.durationMinutes !== 30 && b.durationMinutes !== 60) ||
+      !Number.isInteger(b.creditCost) ||
+      b.creditCost < 1 ||
+      b.creditCost > 5 ||
+      (b.status !== 'Booked' &&
+        b.status !== 'Completed' &&
+        b.status !== 'Cancelled') ||
+      !isValidIsoTimestamp(b.startTime) ||
+      !isValidIsoTimestamp(b.endTime) ||
+      !isValidIsoTimestamp(b.createdAt)
+    ) {
+      return false;
+    }
+    bookingIds.add(b.id);
+  }
+
+  const txIds = new Set<string>();
+  for (const t of s.transactions) {
+    if (
+      !t ||
+      !isNonEmptyString(t.id) ||
+      txIds.has(t.id) ||
+      !isNonEmptyString(t.memberId) ||
+      !memberIds.has(t.memberId) ||
+      (t.type !== 'Booking' && t.type !== 'Earning' && t.type !== 'Refund') ||
+      typeof t.amount !== 'number' ||
+      !Number.isInteger(t.amount) ||
+      !isNonEmptyString(t.relatedBookingId) ||
+      !bookingIds.has(t.relatedBookingId) ||
+      typeof t.description !== 'string' ||
+      !isValidIsoTimestamp(t.createdAt)
+    ) {
+      return false;
+    }
+    txIds.add(t.id);
+  }
+
+  const ratingIds = new Set<string>();
+  const ratedBookingIds = new Set<string>();
+  for (const r of s.ratings) {
+    if (
+      !r ||
+      !isNonEmptyString(r.id) ||
+      ratingIds.has(r.id) ||
+      !isNonEmptyString(r.bookingId) ||
+      !bookingIds.has(r.bookingId) ||
+      ratedBookingIds.has(r.bookingId) ||
+      !isNonEmptyString(r.offerId) ||
+      !offerIds.has(r.offerId) ||
+      !isNonEmptyString(r.learnerId) ||
+      !memberIds.has(r.learnerId) ||
+      !Number.isInteger(r.stars) ||
+      r.stars < 1 ||
+      r.stars > 5 ||
+      !isValidIsoTimestamp(r.createdAt)
+    ) {
+      return false;
+    }
+    ratingIds.add(r.id);
+    ratedBookingIds.add(r.bookingId);
+  }
+
+  return true;
+}
+
+export function normalizeAppState(state: AppState): AppState {
+  const lockedBookingBySlotId = new Map<string, string>();
+  for (const b of state.bookings) {
+    if (b.status === 'Booked' || b.status === 'Completed') {
+      lockedBookingBySlotId.set(b.slotId, b.id);
+    }
+  }
+
+  return {
+    ...state,
+    offers: state.offers.map((o) => ({
+      ...o,
+      isActive: o.isActive !== false,
+    })),
+    slots: state.slots.map((sl) => {
+      const activeOrCompletedId = lockedBookingBySlotId.get(sl.id);
+      if (activeOrCompletedId) {
+        return {
+          ...sl,
+          isBooked: true,
+          bookedByBookingId: activeOrCompletedId,
+        };
+      }
+      return {
+        ...sl,
+        isBooked: false,
+        bookedByBookingId: undefined,
+      };
+    }),
+  };
 }
 
 export function loadPersistedState(): AppState {
@@ -1056,7 +1296,7 @@ export function loadPersistedState(): AppState {
       window.localStorage.setItem(STORAGE_KEY, JSON.stringify(initial));
       return initial;
     }
-    return parsed;
+    return normalizeAppState(parsed);
   } catch {
     const initial = createInitialDemoState();
     try {
@@ -1156,6 +1396,16 @@ export function getPlatformStats(
 export interface RecommendedOffer {
   offer: SkillOffer;
   reason: string;
+  reasons: string[];
+  score: number;
+}
+
+export interface RecommendationOptions {
+  preferences?: Pick<
+    MemberPreferences,
+    'preferredCategories' | 'preferredLevels' | 'recentlyViewedOfferIds'
+  >;
+  savedOfferIds?: string[];
 }
 
 const INTEREST_KEYWORDS: Record<SkillCategory, string[]> = {
@@ -1172,14 +1422,34 @@ export function getRecommendedOffers(
   memberId: string,
   nowMs: number = Date.now(),
   limit: number = 3,
+  options?: RecommendationOptions,
 ): RecommendedOffer[] {
   const member = state.members.find((m) => m.id === memberId);
   if (!member) return [];
 
   const balance = calculateMemberBalance(memberId, state.transactions);
   const memberBookings = state.bookings.filter((b) => b.learnerId === memberId);
-  const bookedOfferIds = new Set(memberBookings.map((b) => b.offerId));
-  const bookedCategories = new Set(memberBookings.map((b) => b.category));
+  const completedBookings = memberBookings.filter(
+    (b) => b.status === 'Completed',
+  );
+  const bookedOfferIds = new Set(
+    memberBookings
+      .filter((b) => b.status === 'Booked' || b.status === 'Completed')
+      .map((b) => b.offerId),
+  );
+  const completedCategories = new Set(completedBookings.map((b) => b.category));
+  const activeOrPastCategories = new Set(memberBookings.map((b) => b.category));
+
+  const preferredCategories = new Set(
+    options?.preferences?.preferredCategories ?? [],
+  );
+  const preferredLevels = new Set(options?.preferences?.preferredLevels ?? []);
+  const savedOfferIdSet = new Set(options?.savedOfferIds ?? []);
+  const savedCategories = new Set(
+    state.offers
+      .filter((o) => savedOfferIdSet.has(o.id))
+      .map((o) => o.category),
+  );
   const profileText = `${member.roleTitle} ${member.bio}`.toLowerCase();
 
   const candidates = state.offers
@@ -1190,51 +1460,146 @@ export function getRecommendedOffers(
       return openSlots.length > 0;
     })
     .map((offer) => {
-      let score = offer.averageRating * 2;
-      const reasons: string[] = [];
+      const openSlotsCount = getOpenFutureSlotsForOffer(
+        offer.id,
+        state.slots,
+        nowMs,
+      ).length;
+      let score = offer.averageRating * 1.8;
+      const weightedReasons: { weight: number; text: string }[] = [];
 
-      const keywords = INTEREST_KEYWORDS[offer.category] ?? [];
-      const matchesBio = keywords.some((kw) => profileText.includes(kw));
-      if (matchesBio) {
-        score += 4;
-        reasons.push(`Matches your ${offer.category} profile`);
+      // 1. Explicit preferred categories
+      if (preferredCategories.has(offer.category)) {
+        score += 7;
+        weightedReasons.push({
+          weight: 7,
+          text: `Based on your interest in ${offer.category.toLowerCase()}.`,
+        });
       }
 
-      if (bookedCategories.has(offer.category) && !bookedOfferIds.has(offer.id)) {
+      // 2. Previously completed learning sessions in this category
+      if (completedCategories.has(offer.category) && !bookedOfferIds.has(offer.id)) {
+        score += 5;
+        weightedReasons.push({
+          weight: 6,
+          text: `Builds on your completed ${offer.category.toLowerCase()} sessions.`,
+        });
+      } else if (
+        activeOrPastCategories.has(offer.category) &&
+        !bookedOfferIds.has(offer.id)
+      ) {
         score += 3;
-        reasons.push(`Related to your past ${offer.category} sessions`);
+        weightedReasons.push({
+          weight: 3.5,
+          text: `Related to your ${offer.category.toLowerCase()} bookings.`,
+        });
       }
 
+      // 3. Saved skills signal (either the saved skill itself or matching category)
+      if (savedOfferIdSet.has(offer.id)) {
+        score += 4.5;
+        weightedReasons.push({
+          weight: 5.5,
+          text: 'Saved to your wishlist with open slots.',
+        });
+      } else if (savedCategories.has(offer.category)) {
+        score += 3.5;
+        weightedReasons.push({
+          weight: 4,
+          text: `Similar to your saved ${offer.category.toLowerCase()} skills.`,
+        });
+      }
+
+      // 4. Preferred difficulty level
+      if (preferredLevels.has(offer.level)) {
+        score += 4;
+        weightedReasons.push({
+          weight: 4.5,
+          text: `Matches your ${offer.level.toLowerCase()} level preference.`,
+        });
+      }
+
+      // 5. Profile bio / role keywords when explicit category isn't selected
+      const keywords = INTEREST_KEYWORDS[offer.category] ?? [];
+      if (
+        !preferredCategories.has(offer.category) &&
+        keywords.some((kw) => profileText.includes(kw))
+      ) {
+        score += 3;
+        weightedReasons.push({
+          weight: 3.2,
+          text: `Based on your interest in ${offer.category.toLowerCase()}.`,
+        });
+      }
+
+      // 6. Available credit balance affordability
       if (offer.creditCost <= balance) {
         score += 5;
-        if (reasons.length === 0) {
-          reasons.push(`Fits your ${balance} credit balance`);
-        }
+        weightedReasons.push({
+          weight: 3,
+          text: 'Matches your available credits.',
+        });
       } else {
-        score -= 6;
+        score -= 8;
       }
 
+      // 7. Community rating signal
+      if (offer.averageRating >= 4.7 && offer.ratingCount >= 5) {
+        score += 3;
+        weightedReasons.push({
+          weight: 3.4,
+          text: 'Highly rated by the community.',
+        });
+      } else if (offer.ratingCount > 0 && offer.averageRating >= 4.5) {
+        score += 1.5;
+        weightedReasons.push({
+          weight: 2,
+          text: 'Highly rated by the community.',
+        });
+      }
+
+      // 8. Open future slots availability
+      if (openSlotsCount >= 2) {
+        score += 1.5;
+      } else {
+        score += 0.5;
+      }
+
+      // Avoid pushing exact offer already booked/completed
       if (bookedOfferIds.has(offer.id)) {
-        score -= 2;
+        score -= 4;
       }
 
-      if (reasons.length === 0) {
-        reasons.push(
+      weightedReasons.sort((a, b) => b.weight - a.weight);
+      const uniqueReasons: string[] = [];
+      for (const item of weightedReasons) {
+        if (!uniqueReasons.includes(item.text)) {
+          uniqueReasons.push(item.text);
+        }
+      }
+      if (uniqueReasons.length === 0) {
+        uniqueReasons.push(
           offer.ratingCount > 0
-            ? `Top rated (${offer.averageRating.toFixed(1)}★)`
-            : 'Open upcoming slots',
+            ? 'Highly rated by the community.'
+            : `${openSlotsCount} open upcoming ${openSlotsCount === 1 ? 'slot' : 'slots'}.`,
         );
       }
 
       return {
         offer,
-        score,
-        reason: reasons[0],
+        score: Number(score.toFixed(2)),
+        reason: uniqueReasons[0],
+        reasons: uniqueReasons.slice(0, 2),
       };
     })
-    .sort((a, b) => b.score - a.score || b.offer.averageRating - a.offer.averageRating);
+    .sort(
+      (a, b) =>
+        b.score - a.score ||
+        b.offer.averageRating - a.offer.averageRating ||
+        b.offer.ratingCount - a.offer.ratingCount,
+    );
 
-  return candidates.slice(0, limit).map(({ offer, reason }) => ({ offer, reason }));
+  return candidates.slice(0, limit);
 }
 
 export function resolveTransactionSkillName(
@@ -1302,6 +1667,14 @@ export function buildMemberCreditTimeline(
   return points;
 }
 
+function sanitizeCsvText(value: string): string {
+  const cleaned = value.replace(UNSAFE_CONTROL_RE, '');
+  if (/^[=+\-@\t\r]/.test(cleaned)) {
+    return `'${cleaned}`;
+  }
+  return cleaned;
+}
+
 function escapeCsvField(value: string | number): string {
   const str = String(value);
   if (/[",\n\r]/.test(str)) {
@@ -1335,19 +1708,19 @@ export function generateWalletCsv(
 
   const rows = sorted.map((tx) =>
     [
-      escapeCsvField(tx.id),
-      escapeCsvField(tx.relatedBookingId),
-      escapeCsvField(tx.createdAt),
-      escapeCsvField(tx.type),
-      escapeCsvField(resolveTransactionSkillName(tx, bookings)),
-      escapeCsvField(tx.description),
+      escapeCsvField(sanitizeCsvText(tx.id)),
+      escapeCsvField(sanitizeCsvText(tx.relatedBookingId)),
+      escapeCsvField(sanitizeCsvText(tx.createdAt)),
+      escapeCsvField(sanitizeCsvText(tx.type)),
+      escapeCsvField(sanitizeCsvText(resolveTransactionSkillName(tx, bookings))),
+      escapeCsvField(sanitizeCsvText(tx.description)),
       escapeCsvField(tx.amount > 0 ? `+${tx.amount}` : `${tx.amount}`),
     ].join(','),
   );
 
   const summaryFooter = [
     '',
-    `Member,${escapeCsvField(memberName)}`,
+    `Member,${escapeCsvField(sanitizeCsvText(memberName))}`,
     `Starting Credits,${summary.startingCredits}`,
     `Total Earned,+${summary.totalEarned}`,
     `Total Spent,-${summary.totalSpent}`,
@@ -2583,5 +2956,583 @@ export function getCommunityLeaderboard(
     ...entry,
   }));
 }
+
+export const PREFERENCES_STORAGE_KEY = 'skillswap_member_prefs_v1';
+
+export function createDefaultMemberPreferences(): MemberPreferences {
+  return {
+    preferredCategories: [],
+    preferredLevels: [],
+    recentlyViewedOfferIds: [],
+    onboardingCompleted: false,
+  };
+}
+
+export function loadMemberPreferencesMap(): MemberPreferencesMap {
+  try {
+    if (typeof window === 'undefined' || !window.localStorage) return {};
+    const raw = window.localStorage.getItem(PREFERENCES_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw);
+    if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) {
+      return {};
+    }
+    const clean: MemberPreferencesMap = {};
+    for (const [memberId, val] of Object.entries(
+      parsed as Record<string, unknown>,
+    )) {
+      if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+      const obj = val as Record<string, unknown>;
+      const preferredCategories = Array.isArray(obj.preferredCategories)
+        ? obj.preferredCategories.filter(
+            (c): c is SkillCategory =>
+              typeof c === 'string' &&
+              VALID_CATEGORIES.includes(c as SkillCategory),
+          )
+        : [];
+      const preferredLevels = Array.isArray(obj.preferredLevels)
+        ? obj.preferredLevels.filter(
+            (l): l is SkillLevel =>
+              typeof l === 'string' && VALID_LEVELS.includes(l as SkillLevel),
+          )
+        : [];
+      const recentlyViewedOfferIds = Array.isArray(obj.recentlyViewedOfferIds)
+        ? obj.recentlyViewedOfferIds
+            .filter((id): id is string => typeof id === 'string')
+            .slice(0, 6)
+        : [];
+      const onboardingCompleted = Boolean(obj.onboardingCompleted);
+      const onboardingCompletedAt =
+        typeof obj.onboardingCompletedAt === 'string'
+          ? obj.onboardingCompletedAt
+          : undefined;
+
+      clean[memberId] = {
+        preferredCategories,
+        preferredLevels,
+        recentlyViewedOfferIds,
+        onboardingCompleted,
+        onboardingCompletedAt,
+      };
+    }
+    return clean;
+  } catch {
+    return {};
+  }
+}
+
+export function saveMemberPreferencesMap(map: MemberPreferencesMap): void {
+  try {
+    if (typeof window !== 'undefined' && window.localStorage) {
+      window.localStorage.setItem(PREFERENCES_STORAGE_KEY, JSON.stringify(map));
+    }
+  } catch {
+    // Ignore storage quota errors cleanly
+  }
+}
+
+export function recordRecentlyViewedOffer(
+  currentIds: string[],
+  offerId: string,
+  limit: number = 6,
+): string[] {
+  const deduped = currentIds.filter((id) => id !== offerId);
+  return [offerId, ...deduped].slice(0, limit);
+}
+
+export interface UpcomingMemberSession {
+  booking: Booking;
+  role: 'learner' | 'mentor';
+}
+
+export function getNextUpcomingSessionForMember(
+  state: AppState,
+  memberId: string,
+  nowMs: number = Date.now(),
+): UpcomingMemberSession | null {
+  const booked = state.bookings
+    .filter(
+      (b) =>
+        b.status === 'Booked' &&
+        (b.learnerId === memberId || b.mentorId === memberId),
+    )
+    .slice()
+    .sort(
+      (a, b) =>
+        new Date(a.startTime).getTime() - new Date(b.startTime).getTime(),
+    );
+
+  if (booked.length === 0) return null;
+
+  // Prefer the soonest upcoming session that hasn't ended yet, falling back to earliest booked
+  const nextFutureOrActive =
+    booked.find((b) => new Date(b.endTime).getTime() >= nowMs) ?? booked[0];
+
+  return {
+    booking: nextFutureOrActive,
+    role: nextFutureOrActive.learnerId === memberId ? 'learner' : 'mentor',
+  };
+}
+
+export interface MemberActivityItem {
+  id: string;
+  kind: 'booking' | 'earning' | 'refund' | 'rating' | 'completion';
+  title: string;
+  detail: string;
+  creditDelta?: number;
+  timestamp: string;
+}
+
+export function getMemberRecentActivity(
+  state: AppState,
+  memberId: string,
+  limit: number = 8,
+): MemberActivityItem[] {
+  const items: MemberActivityItem[] = [];
+
+  for (const tx of state.transactions) {
+    if (tx.memberId !== memberId) continue;
+    const skillName = resolveTransactionSkillName(tx, state.bookings);
+    items.push({
+      id: `act-${tx.id}`,
+      kind:
+        tx.type === 'Earning'
+          ? 'earning'
+          : tx.type === 'Refund'
+            ? 'refund'
+            : 'booking',
+      title:
+        tx.type === 'Earning'
+          ? `Earned teaching ${skillName}`
+          : tx.type === 'Refund'
+            ? `Refunded for ${skillName}`
+            : `Booked ${skillName}`,
+      detail: tx.description,
+      creditDelta: tx.amount,
+      timestamp: tx.createdAt,
+    });
+  }
+
+  for (const b of state.bookings) {
+    if (b.status === 'Completed' && b.learnerId === memberId && b.completedAt) {
+      items.push({
+        id: `act-comp-learn-${b.id}`,
+        kind: 'completion',
+        title: `Completed learning ${b.skillTitle}`,
+        detail: `Session with mentor ${b.mentorName} (${b.durationMinutes} min)`,
+        timestamp: b.completedAt,
+      });
+    }
+  }
+
+  for (const r of state.ratings) {
+    if (r.learnerId !== memberId) continue;
+    const relatedBooking = state.bookings.find((b) => b.id === r.bookingId);
+    items.push({
+      id: `act-rat-${r.id}`,
+      kind: 'rating',
+      title: `Rated ${relatedBooking?.skillTitle ?? 'session'} ${r.stars}/5`,
+      detail: r.comment ? `"${r.comment}"` : 'Verified learner rating',
+      timestamp: r.createdAt,
+    });
+  }
+
+  return items
+    .sort(
+      (a, b) =>
+        new Date(b.timestamp).getTime() - new Date(a.timestamp).getTime(),
+    )
+    .slice(0, limit);
+}
+
+export interface HelpFaqEntry {
+  id: string;
+  category:
+    | 'Credits'
+    | 'Booking'
+    | 'Cancellations'
+    | 'Mentoring'
+    | 'Discovery'
+    | 'Achievements';
+  question: string;
+  answer: string;
+  keywords: string[];
+}
+
+export const HELP_FAQ_ITEMS: ReadonlyArray<HelpFaqEntry> = [
+  {
+    id: 'faq-credits',
+    category: 'Credits',
+    question: 'How do time credits work?',
+    answer:
+      'Every member starts with 10 free time credits. Sessions cost 1 to 5 credits depending on length (30 or 60 minutes) and depth. Your live wallet balance is always calculated strictly from your ledger: 10 plus the sum of all booking deductions, refunds, and teaching earnings.',
+    keywords: ['credit', 'credits', 'balance', 'wallet', '10', 'starter', 'ledger', 'formula', 'cost'],
+  },
+  {
+    id: 'faq-earn',
+    category: 'Mentoring',
+    question: 'How do I earn credits?',
+    answer:
+      'Open Mentor Desk and publish a skill offer with future time slots. Once a learner books your slot and the scheduled start time is reached, click "Mark as Completed" in Mentor Desk to credit your wallet with the session fee.',
+    keywords: ['earn', 'teach', 'mentor', 'complete', 'completed', 'payout', 'credits'],
+  },
+  {
+    id: 'faq-cancel',
+    category: 'Cancellations',
+    question: 'Can I cancel a booking?',
+    answer:
+      'Yes. Cancelling at least 2 hours before the session start time issues a 100% credit refund and reopens future slots. Cancelling under 2 hours before start issues a 50% rounded-down partial refund (Math.floor(cost * 0.5)).',
+    keywords: ['cancel', 'cancellation', 'refund', '2 hours', 'two hours', '50%', '100%', 'policy'],
+  },
+  {
+    id: 'faq-mentor-offer',
+    category: 'Mentoring',
+    question: 'How do I become a mentor?',
+    answer:
+      'No separate approval is needed. Open Mentor Desk, select "Create Skill Offer", set your title, description, category, difficulty level, 30 or 60 minute duration, 1–5 credit cost, and at least one future time slot.',
+    keywords: ['become', 'mentor', 'publish', 'create', 'offer', 'slot', 'availability', 'edit', 'pause'],
+  },
+  {
+    id: 'faq-booking-limits',
+    category: 'Booking',
+    question: 'Why might a booking be blocked?',
+    answer:
+      'SkillSwap enforces fair scheduling: you cannot book your own offer, book past or already-booked slots, exceed 3 active booked sessions at once, drop below 0 credits, or book overlapping times for either yourself or the mentor.',
+    keywords: ['block', 'blocked', 'limit', 'overlap', 'conflict', 'max 3', 'active', 'self', 'insufficient'],
+  },
+  {
+    id: 'faq-recommendations',
+    category: 'Discovery',
+    question: 'How does SkillSwap personalize recommendations?',
+    answer:
+      'Recommendations run locally using your saved preferences (categories and difficulty levels), previously completed sessions, saved wishlist skills, current credit balance, offer ratings, and open future slots. Self-owned offers and fully booked skills are excluded.',
+    keywords: ['recommend', 'recommendation', 'discovery', 'personalized', 'preferences', 'saved', 'algorithm'],
+  },
+  {
+    id: 'faq-achievements',
+    category: 'Achievements',
+    question: 'Do achievements award extra wallet credits?',
+    answer:
+      'No. Achievement badges and community leaderboards recognize your learning streaks, ratings, and teaching milestones, while keeping the credit ledger strictly tied to real bookings, refunds, and completed teaching sessions.',
+    keywords: ['achievement', 'badge', 'streak', 'leaderboard', 'reward', 'bonus', 'trophy'],
+  },
+  {
+    id: 'faq-edit-protect',
+    category: 'Mentoring',
+    question: 'What happens to existing bookings if I edit or deactivate an offer?',
+    answer:
+      'Existing bookings preserve their original title, category, duration, and credit cost snapshot. Deactivating an offer stops new learners from booking it while letting you still complete or manage existing booked sessions.',
+    keywords: ['edit', 'deactivate', 'pause', 'protect', 'existing', 'booking', 'snapshot'],
+  },
+];
+
+export interface AssistantActionLink {
+  label: string;
+  page: AppPage;
+  sessionsTab?: 'sessions' | 'progress' | 'leaderboard';
+}
+
+export interface AssistantReply {
+  answer: string;
+  matchedTopic: string;
+  actions: AssistantActionLink[];
+  isFallback: boolean;
+}
+
+export interface AssistantContext {
+  state: AppState;
+  member: Member;
+  balance: number;
+  activeBookingsCount: number;
+  unlockedBadgesCount: number;
+  totalBadgesCount: number;
+  preferences: MemberPreferences;
+  nowMs?: number;
+}
+
+export function answerSkillSwapAssistantQuery(
+  rawQuery: string,
+  ctx: AssistantContext,
+): AssistantReply {
+  const query = rawQuery.trim().toLowerCase();
+  const nowMs = ctx.nowMs ?? Date.now();
+
+  if (!query) {
+    return {
+      matchedTopic: 'Platform Overview',
+      isFallback: true,
+      answer:
+        'Ask any question about time credits, booking limits, 2-hour cancellation refunds, Mentor Desk rules, personalized recommendations, or your current account status. (Responses are generated using deterministic rule-based logic.)',
+      actions: [
+        { label: 'Explore Marketplace', page: 'marketplace' },
+        { label: 'Open Credit Wallet', page: 'wallet' },
+      ],
+    };
+  }
+
+  // Personal status intents (live read-only account inspection)
+  if (
+    /\b(my|current)\b.*\b(balance|credit|credits|wallet)\b/.test(query) ||
+    /how many credits do i have/.test(query)
+  ) {
+    return {
+      matchedTopic: 'Your Credit Balance',
+      isFallback: false,
+      answer: `${ctx.member.name} currently has ${ctx.balance} ${
+        ctx.balance === 1 ? 'credit' : 'credits'
+      } calculated from the 10-credit starter allocation plus all ledger bookings, refunds, and teaching earnings.`,
+      actions: [
+        { label: 'Open Credit Wallet', page: 'wallet' },
+        { label: 'Browse Affordable Skills', page: 'marketplace' },
+      ],
+    };
+  }
+
+  if (
+    /\b(my|upcoming|next)\b.*\b(session|sessions|booking|bookings)\b/.test(
+      query,
+    ) ||
+    /can i book more/.test(query)
+  ) {
+    const next = getNextUpcomingSessionForMember(ctx.state, ctx.member.id, nowMs);
+    const remainingSlots = Math.max(0, MAX_ACTIVE_BOOKINGS - ctx.activeBookingsCount);
+    const nextSummary = next
+      ? `Your next scheduled session is "${next.booking.skillTitle}" (${
+          next.role === 'learner'
+            ? `with mentor ${next.booking.mentorName}`
+            : `teaching ${next.booking.learnerName}`
+        }) on ${formatDateTime(next.booking.startTime)}.`
+      : 'You have no upcoming booked sessions right now.';
+
+    return {
+      matchedTopic: 'Your Booking Capacity & Next Session',
+      isFallback: false,
+      answer: `${ctx.member.name} currently uses ${ctx.activeBookingsCount} of ${MAX_ACTIVE_BOOKINGS} active learner booking slots (${remainingSlots} remaining). ${nextSummary}`,
+      actions: [
+        { label: 'View My Sessions', page: 'sessions', sessionsTab: 'sessions' },
+        { label: 'Explore Marketplace', page: 'marketplace' },
+      ],
+    };
+  }
+
+  if (
+    /\b(my|unlocked)\b.*\b(achievement|achievements|badge|badges|streak)\b/.test(
+      query,
+    )
+  ) {
+    return {
+      matchedTopic: 'Your Badges & Progress',
+      isFallback: false,
+      answer: `${ctx.member.name} has unlocked ${ctx.unlockedBadgesCount} of ${ctx.totalBadgesCount} achievement badges. Badges track completed learning, teaching, streaks, and ratings—and never add extra wallet credits.`,
+      actions: [
+        {
+          label: 'View Progress & Badges',
+          page: 'sessions',
+          sessionsTab: 'progress',
+        },
+        {
+          label: 'Open Leaderboard',
+          page: 'sessions',
+          sessionsTab: 'leaderboard',
+        },
+      ],
+    };
+  }
+
+  // Rule-based topic matching
+  const rules: {
+    id: string;
+    topic: string;
+    patterns: RegExp[];
+    answer: string;
+    actions: AssistantActionLink[];
+  }[] = [
+    {
+      id: 'refund',
+      topic: 'Cancellation & Refund Policy',
+      patterns: [
+        /cancel/,
+        /refund/,
+        /2\s*hour/,
+        /two\s*hour/,
+        /50%/,
+        /100%/,
+        /partial/,
+      ],
+      answer:
+        'Cancelling a booked session at least 2 hours before its start time refunds 100% of the credit cost and reopens future slots. Cancelling less than 2 hours before start refunds Math.floor(cost * 0.5) credits (50% rounded down, minimum 0). Cancelled sessions can never be refunded twice.',
+      actions: [
+        { label: 'Manage My Sessions', page: 'sessions', sessionsTab: 'sessions' },
+      ],
+    },
+    {
+      id: 'complete',
+      topic: 'Session Completion Rules',
+      patterns: [
+        /complete/,
+        /mark as completed/,
+        /can't complete/,
+        /cannot complete/,
+        /payout/,
+        /ready to complete/,
+      ],
+      answer:
+        'Strict completion rules require 4 conditions: (1) you must be the mentor who owns the booking, (2) the booking status must be "Booked" (cancelled sessions cannot be completed), (3) the scheduled start time must have been reached or passed, and (4) each completed session credits your ledger exactly once.',
+      actions: [{ label: 'Open Mentor Desk', page: 'mentor' }],
+    },
+    {
+      id: 'booking-guard',
+      topic: 'Booking Rules & Limits',
+      patterns: [
+        /book/,
+        /overlap/,
+        /conflict/,
+        /limit/,
+        /max\s*3/,
+        /three/,
+        /self/,
+        /own offer/,
+        /why can't i/,
+        /insufficient/,
+      ],
+      answer:
+        'Every booking checks: you cannot book your own offer, past slots, paused offers, or already-booked slots; you need enough credits (balance never goes below 0); you can hold at most 3 active booked sessions at once; and neither you nor the mentor can have an overlapping booked session.',
+      actions: [
+        { label: 'Browse Marketplace', page: 'marketplace' },
+        { label: 'Check Credit Wallet', page: 'wallet' },
+      ],
+    },
+    {
+      id: 'recommend',
+      topic: 'Personalized Discovery & Preferences',
+      patterns: [
+        /recommend/,
+        /suggest/,
+        /preference/,
+        /interest/,
+        /saved/,
+        /wishlist/,
+        /recent/,
+        /discover/,
+        /algorithm/,
+      ],
+      answer:
+        'The recommendation engine scores open, non-self-owned offers with future slots using your saved category & difficulty preferences, previously completed sessions, saved wishlist skills, current credit balance, and community ratings. Preferences and recently viewed skills persist separately for each member.',
+      actions: [{ label: 'Explore Marketplace', page: 'marketplace' }],
+    },
+    {
+      id: 'mentor-create',
+      topic: 'Creating & Managing Skill Offers',
+      patterns: [
+        /create/,
+        /publish/,
+        /become a mentor/,
+        /offer/,
+        /slot/,
+        /edit/,
+        /deactivate/,
+        /pause/,
+        /30/,
+        /60/,
+      ],
+      answer:
+        'In Mentor Desk you can publish offers with a title, description, category, difficulty level, 30 or 60 minute duration, integer cost between 1 and 5 credits, and at least one future time slot. Editing or deactivating an offer protects existing bookings with their original session details.',
+      actions: [{ label: 'Go to Mentor Desk', page: 'mentor' }],
+    },
+    {
+      id: 'credits',
+      topic: 'Time Credits & Ledger Rules',
+      patterns: [
+        /credit/,
+        /ledger/,
+        /wallet/,
+        /starter/,
+        /10/,
+        /csv/,
+        /export/,
+        /formula/,
+        /money/,
+        /free/,
+      ],
+      answer:
+        'SkillSwap is completely cash-free. Every member begins with 10 starter credits, and wallet balance always equals 10 plus the sum of signed ledger transactions (bookings, refunds, and teaching earnings). You can inspect your timeline and export a CSV statement anytime in Credit Wallet.',
+      actions: [{ label: 'Open Credit Wallet', page: 'wallet' }],
+    },
+    {
+      id: 'gamification',
+      topic: 'Achievements, Streaks & Leaderboard',
+      patterns: [
+        /achievement/,
+        /badge/,
+        /streak/,
+        /leaderboard/,
+        /rank/,
+        /hero/,
+        /top rated/,
+        /bonus/,
+      ],
+      answer:
+        'SkillSwap tracks 9 milestone badges (from First Learner and First Mentor to 7-day Learning Streak, Top Rated >= 4.8★ over 5+ ratings, and Community Hero at 20 taught sessions) plus 4 community leaderboards. Badges never add extra wallet credits so the time-credit ledger stays fair.',
+      actions: [
+        {
+          label: 'View Progress & Badges',
+          page: 'sessions',
+          sessionsTab: 'progress',
+        },
+        {
+          label: 'Open Leaderboard',
+          page: 'sessions',
+          sessionsTab: 'leaderboard',
+        },
+      ],
+    },
+    {
+      id: 'onboarding',
+      topic: 'Getting Started Guide',
+      patterns: [/start/, /onboard/, /tour/, /how does/, /how it works/, /new/],
+      answer:
+        'SkillSwap works in 4 steps: (1) start with 10 free credits, (2) spend 1–5 credits to book 1-on-1 peer sessions in the Marketplace, (3) teach skills in Mentor Desk to earn credits back, and (4) manage sessions, streaks, and badges in My Sessions.',
+      actions: [
+        { label: 'Explore Marketplace', page: 'marketplace' },
+        { label: 'Open Mentor Desk', page: 'mentor' },
+      ],
+    },
+  ];
+
+  let bestRule: (typeof rules)[number] | null = null;
+  let bestScore = 0;
+
+  for (const rule of rules) {
+    let score = 0;
+    for (const pattern of rule.patterns) {
+      if (pattern.test(query)) score += 1;
+    }
+    if (score > bestScore) {
+      bestScore = score;
+      bestRule = rule;
+    }
+  }
+
+  if (bestRule && bestScore > 0) {
+    return {
+      matchedTopic: bestRule.topic,
+      answer: bestRule.answer,
+      actions: bestRule.actions,
+      isFallback: false,
+    };
+  }
+
+  return {
+    matchedTopic: 'Topic Not Matched',
+    isFallback: true,
+    answer:
+      'I use rule-based platform matching and could not find an exact rule for that phrasing. Try asking about "cancellations and refunds", "booking limits", "earning credits in Mentor Desk", "how recommendations work", "achievements", or "my current balance".',
+    actions: [
+      { label: 'Explore Marketplace', page: 'marketplace' },
+      { label: 'Open Credit Wallet', page: 'wallet' },
+    ],
+  };
+}
+
 
 

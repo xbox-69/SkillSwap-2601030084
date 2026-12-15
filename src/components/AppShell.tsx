@@ -4,6 +4,7 @@ import {
   ChevronRight,
   Compass,
   GraduationCap,
+  HelpCircle,
   Home,
   Moon,
   RotateCcw,
@@ -14,6 +15,7 @@ import { useSkillSwap } from '../context/SkillSwapContext';
 import { AppPage } from '../types/skillswap';
 import { AchievementCelebrationModal } from './AchievementCelebrationModal';
 import { ConfirmDialog } from './ConfirmDialog';
+import { HelpCentreModal } from './HelpCentreModal';
 import { SkillSwapLogo } from './SkillSwapLogo';
 import { ToastContainer } from './ToastContainer';
 
@@ -81,6 +83,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
     toggleTheme,
     selectMember,
     resetDemoData,
+    setHelpModalOpen,
     toasts,
     dismissToast,
   } = useSkillSwap();
@@ -209,6 +212,19 @@ export function AppShell({ children }: { children: React.ReactNode }) {
             </div>
           </div>
 
+          <button
+            type="button"
+            data-testid="sidebar-help-btn"
+            onClick={() => setHelpModalOpen(true)}
+            className="w-full flex items-center justify-between gap-2 rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 px-3 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:border-[#6366F1]/50 hover:text-[#4F46E5] dark:hover:text-indigo-300 transition-colors"
+          >
+            <span className="flex items-center gap-2">
+              <HelpCircle className="h-3.5 w-3.5 text-[#6366F1]" aria-hidden="true" />
+              <span>Help &amp; Assistant</span>
+            </span>
+            <ChevronRight className="h-3.5 w-3.5 text-slate-400" aria-hidden="true" />
+          </button>
+
           <p className="text-[11px] text-slate-500 dark:text-slate-400 text-center">
             Roll No:{' '}
             <span className="font-mono font-semibold text-slate-800 dark:text-slate-200">
@@ -284,6 +300,17 @@ export function AppShell({ children }: { children: React.ReactNode }) {
                   {currentBalance} credits
                 </span>
               </div>
+
+              <button
+                type="button"
+                data-testid="header-help-btn"
+                onClick={() => setHelpModalOpen(true)}
+                aria-label="Open Help Centre and SkillSwap Assistant"
+                title="Help Centre & SkillSwap Assistant"
+                className="inline-flex h-8 w-8 sm:h-9 sm:w-9 items-center justify-center rounded-xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 text-slate-600 dark:text-slate-300 hover:bg-slate-50 dark:hover:bg-slate-800 hover:text-[#4F46E5] dark:hover:text-indigo-400 transition-colors shrink-0"
+              >
+                <HelpCircle className="h-4 w-4" aria-hidden="true" />
+              </button>
 
               <button
                 type="button"
@@ -493,6 +520,7 @@ export function AppShell({ children }: { children: React.ReactNode }) {
         }}
       />
 
+      <HelpCentreModal />
       <AchievementCelebrationModal />
       <ToastContainer toasts={toasts} onDismiss={dismissToast} />
     </div>

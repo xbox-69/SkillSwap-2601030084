@@ -1,4 +1,4 @@
-import React, { useEffect, useMemo, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   ArrowLeft,
@@ -20,7 +20,13 @@ import {
   SkillOffer,
   UpdateOfferInput,
 } from '../types/skillswap';
-import { formatDateTime, rangesOverlap } from '../utils/skillSwapEngine';
+import {
+  formatDateTime,
+  MAX_DESCRIPTION_LENGTH,
+  MAX_TITLE_LENGTH,
+  rangesOverlap,
+} from '../utils/skillSwapEngine';
+import { useAccessibleModal } from '../utils/useAccessibleModal';
 import { CategoryIcon } from './CategoryIcon';
 
 const CATEGORIES: SkillCategory[] = [
@@ -88,13 +94,8 @@ export function MentorOfferFormModal({
   const [submitError, setSubmitError] = useState<string | null>(null);
   const [previewStep, setPreviewStep] = useState(false);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useAccessibleModal(true, onClose, dialogRef);
 
   const validation = useMemo(() => {
     const nowMs = Date.now();
@@ -104,13 +105,17 @@ export function MentorOfferFormModal({
 
     const titleError = !trimmedTitle
       ? 'Skill title is required.'
-      : null;
+      : trimmedTitle.length > MAX_TITLE_LENGTH
+        ? `Skill title must be ${MAX_TITLE_LENGTH} characters or fewer.`
+        : null;
 
     const descriptionError = !trimmedDesc
       ? 'Detailed description is required.'
       : trimmedDesc.length < 15
         ? 'Please add at least 15 characters describing what learners will cover.'
-        : null;
+        : trimmedDesc.length > MAX_DESCRIPTION_LENGTH
+          ? `Description must be ${MAX_DESCRIPTION_LENGTH} characters or fewer.`
+          : null;
 
     const costError =
       creditCost.trim() === '' ||
@@ -307,8 +312,15 @@ export function MentorOfferFormModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="offer-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="animate-modal-enter w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="animate-modal-enter w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl focus:outline-none"
+      >
         {/* Sticky Header */}
         <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-slate-200/80 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-950/90 px-6 py-4 backdrop-blur-sm">
           <div>
@@ -332,7 +344,7 @@ export function MentorOfferFormModal({
             type="button"
             onClick={onClose}
             aria-label="Close skill offer dialog"
-            className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+            className="rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
           >
             <X className="h-5 w-5" aria-hidden="true" />
           </button>
@@ -342,7 +354,7 @@ export function MentorOfferFormModal({
           <form onSubmit={handleSubmit} className="p-6 space-y-5">
             <div className="flex items-center justify-between text-xs text-slate-500 dark:text-slate-400">
               <span>Marketplace Listing Preview</span>
-              <span className="font-mono text-[#10B981] dark:text-emerald-400 font-semibold">
+              <span className="font-mono text-[#047857] dark:text-emerald-400 font-semibold">
                 {sortedPreviewSlots.length}{' '}
                 {sortedPreviewSlots.length === 1 ? 'valid slot' : 'valid slots'} ready
               </span>
@@ -436,7 +448,7 @@ export function MentorOfferFormModal({
               <button
                 type="submit"
                 data-testid="confirm-publish-offer"
-                className="inline-flex items-center gap-2 rounded-xl bg-[#6366F1] px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-[#4F46E5] transition-colors whitespace-nowrap"
+                className="inline-flex items-center gap-2 rounded-xl bg-[#4F46E5] px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-[#4338CA] transition-colors whitespace-nowrap"
               >
                 <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                 <span>Publish Offer</span>
@@ -454,13 +466,14 @@ export function MentorOfferFormModal({
                 >
                   Skill Title
                 </label>
-                <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
-                  {title.trim().length} chars
+                <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  {title.trim().length} / {MAX_TITLE_LENGTH}
                 </span>
               </div>
               <input
                 id="offer-title"
                 type="text"
+                maxLength={MAX_TITLE_LENGTH}
                 value={title}
                 onChange={(e) => {
                   setTitle(e.target.value);
@@ -490,13 +503,14 @@ export function MentorOfferFormModal({
                 >
                   Detailed Description
                 </label>
-                <span className="font-mono text-[11px] text-slate-400 dark:text-slate-500 tabular-nums">
-                  {description.trim().length} / 15+ chars
+                <span className="font-mono text-[11px] text-slate-500 dark:text-slate-400 tabular-nums">
+                  {description.trim().length} / {MAX_DESCRIPTION_LENGTH} (15+ min)
                 </span>
               </div>
               <textarea
                 id="offer-description"
                 rows={3}
+                maxLength={MAX_DESCRIPTION_LENGTH}
                 value={description}
                 onChange={(e) => {
                   setDescription(e.target.value);
@@ -592,7 +606,7 @@ export function MentorOfferFormModal({
                         onClick={() => setDurationMinutes(mins)}
                         className={`rounded-lg py-2 text-xs font-semibold transition-colors whitespace-nowrap ${
                           selected
-                            ? 'bg-[#6366F1] text-white shadow-xs'
+                            ? 'bg-[#4F46E5] text-white shadow-xs'
                             : 'text-slate-600 dark:text-slate-300 hover:bg-white dark:hover:bg-slate-800'
                         }`}
                       >
@@ -713,7 +727,7 @@ export function MentorOfferFormModal({
                             type="datetime-local"
                             value={slotVal}
                             onChange={(e) => handleSlotChange(index, e.target.value)}
-                            className={`flex-1 rounded-xl border bg-white dark:bg-slate-950/60 dark:[color-scheme:dark] px-3.5 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none ${
+                            className={`min-w-0 flex-1 rounded-xl border bg-white dark:bg-slate-950/60 dark:[color-scheme:dark] px-3 py-2 text-sm text-slate-900 dark:text-slate-100 focus:outline-none ${
                               slotErr
                                 ? 'border-red-400 dark:border-red-500 focus:border-red-500'
                                 : 'border-slate-200 dark:border-slate-700 focus:border-[#6366F1]'
@@ -784,7 +798,7 @@ export function MentorOfferFormModal({
                   <button
                     type="submit"
                     data-testid="publish-offer-btn"
-                    className="rounded-xl bg-[#6366F1] px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-[#4F46E5] transition-colors whitespace-nowrap"
+                    className="rounded-xl bg-[#4F46E5] px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-[#4338CA] transition-colors whitespace-nowrap"
                   >
                     Publish Offer
                   </button>
@@ -793,7 +807,7 @@ export function MentorOfferFormModal({
                 <button
                   type="submit"
                   data-testid="save-offer-changes-btn"
-                  className="rounded-xl bg-[#6366F1] px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-[#4F46E5] transition-colors whitespace-nowrap"
+                  className="rounded-xl bg-[#4F46E5] px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-[#4338CA] transition-colors whitespace-nowrap"
                 >
                   Save Changes
                 </button>

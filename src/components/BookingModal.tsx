@@ -28,6 +28,7 @@ import {
   MAX_ACTIVE_BOOKINGS,
   rangesOverlap,
 } from '../utils/skillSwapEngine';
+import { useAccessibleModal } from '../utils/useAccessibleModal';
 import { CategoryIcon } from './CategoryIcon';
 
 interface BookingModalProps {
@@ -80,26 +81,34 @@ export function BookingModal({
   const { state, currentMember, currentBalance, bookSession, setActivePage } =
     useSkillSwap();
 
+  const currentOffer = useMemo(
+    () => state.offers.find((o) => o.id === offer.id) ?? offer,
+    [state.offers, offer],
+  );
+
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useAccessibleModal(true, onClose, dialogRef);
+
   const localTimezone = useMemo(
     () => Intl.DateTimeFormat().resolvedOptions().timeZone || 'Local Time',
     [],
   );
 
   const openSlots = useMemo(
-    () => getOpenFutureSlotsForOffer(offer.id, state.slots),
-    [offer.id, state.slots],
+    () => getOpenFutureSlotsForOffer(currentOffer.id, state.slots),
+    [currentOffer.id, state.slots],
   );
 
   const allOfferSlots = useMemo(
     () =>
       state.slots
-        .filter((s) => s.offerId === offer.id)
+        .filter((s) => s.offerId === currentOffer.id)
         .slice()
         .sort(
           (a, b) =>
             new Date(a.startTime).getTime() - new Date(b.startTime).getTime(),
         ),
-    [offer.id, state.slots],
+    [currentOffer.id, state.slots],
   );
 
   const dateGroups = useMemo<DateGroup[]>(() => {
@@ -126,8 +135,8 @@ export function BookingModal({
   );
 
   const mentor = useMemo(
-    () => state.members.find((m) => m.id === offer.mentorId),
-    [state.members, offer.mentorId],
+    () => state.members.find((m) => m.id === currentOffer.mentorId),
+    [state.members, currentOffer.mentorId],
   );
 
   const [step, setStep] = useState<ModalStep>(1);
@@ -167,14 +176,6 @@ export function BookingModal({
     }
   }, [initialSlotId, openSlots]);
 
-  useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
-
   const visibleSlots = useMemo(() => {
     if (selectedDateKey === 'ALL') return allOfferSlots;
     return allOfferSlots.filter(
@@ -191,7 +192,7 @@ export function BookingModal({
     const conflicts = new Map<string, string>();
     for (const slot of allOfferSlots) {
       const sStart = new Date(slot.startTime).getTime();
-      const sEnd = sStart + offer.durationMinutes * 60_000;
+      const sEnd = sStart + currentOffer.durationMinutes * 60_000;
       for (const existing of state.bookings) {
         if (existing.status !== 'Booked') continue;
         const eStart = new Date(existing.startTime).getTime();
@@ -208,12 +209,12 @@ export function BookingModal({
           break;
         }
         if (
-          existing.mentorId === offer.mentorId ||
-          existing.learnerId === offer.mentorId
+          existing.mentorId === currentOffer.mentorId ||
+          existing.learnerId === currentOffer.mentorId
         ) {
           conflicts.set(
             slot.id,
-            `${offer.mentorName} has another session at this time`,
+            `${currentOffer.mentorName} has another session at this time`,
           );
           break;
         }
@@ -222,9 +223,9 @@ export function BookingModal({
     return conflicts;
   }, [
     allOfferSlots,
-    offer.durationMinutes,
-    offer.mentorId,
-    offer.mentorName,
+    currentOffer.durationMinutes,
+    currentOffer.mentorId,
+    currentOffer.mentorName,
     state.bookings,
     currentMember.id,
   ]);
@@ -236,14 +237,14 @@ export function BookingModal({
   const cancellationPreview = useMemo(() => {
     if (!selectedSlot) return null;
     return calculateCancellationRefund({
-      creditCost: offer.creditCost,
+      creditCost: currentOffer.creditCost,
       startTime: selectedSlot.startTime,
     });
-  }, [selectedSlot, offer.creditCost]);
+  }, [selectedSlot, currentOffer.creditCost]);
 
-  const remainingBalance = currentBalance - offer.creditCost;
-  const isOwner = offer.mentorId === currentMember.id;
-  const isPaused = !isOfferActive(offer);
+  const remainingBalance = currentBalance - currentOffer.creditCost;
+  const isOwner = currentOffer.mentorId === currentMember.id;
+  const isPaused = !isOfferActive(currentOffer);
   const hasInsufficientCredits = remainingBalance < 0;
   const atMaxBookings = activeBookingCount >= MAX_ACTIVE_BOOKINGS;
 
@@ -261,7 +262,7 @@ export function BookingModal({
     setSubmitting(true);
     try {
       const slotSnapshot = selectedSlot;
-      const result = bookSession(offer.id, selectedSlot.id);
+      const result = bookSession(currentOffer.id, selectedSlot.id);
       if (!result.ok) {
         setErrorMsg(result.error ?? 'Unable to complete booking.');
       } else {
@@ -289,16 +290,23 @@ export function BookingModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="booking-modal-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="animate-modal-enter w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="animate-modal-enter w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl focus:outline-none"
+      >
         {/* Sticky Modal Header + Stepper */}
         <div className="sticky top-0 z-10 border-b border-slate-200/80 dark:border-slate-800 px-6 py-4 bg-[#F8FAFC] dark:bg-slate-950/85 backdrop-blur-md">
           <div className="flex items-start justify-between gap-4">
             <div className="flex items-center gap-3 min-w-0">
-              <CategoryIcon category={offer.category} size="sm" />
+              <CategoryIcon category={currentOffer.category} size="sm" />
               <div className="min-w-0">
                 <p className="text-xs font-medium text-[#4F46E5] dark:text-indigo-400">
-                  {offer.category} · {offer.level}
+                  {currentOffer.category} · {currentOffer.level}
                 </p>
                 <h2
                   id="booking-modal-title"
@@ -306,7 +314,7 @@ export function BookingModal({
                 >
                   {step === 'confirmed'
                     ? 'Booking Confirmed'
-                    : `Book ${offer.title}`}
+                    : `Book ${currentOffer.title}`}
                 </h2>
               </div>
             </div>
@@ -314,7 +322,7 @@ export function BookingModal({
               type="button"
               onClick={onClose}
               aria-label="Close booking dialog"
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-white dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors shrink-0"
+              className="rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-white dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors shrink-0"
             >
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -354,9 +362,9 @@ export function BookingModal({
                     <span
                       className={`flex h-5 w-5 shrink-0 items-center justify-center rounded-full text-[11px] font-bold ${
                         isCurrent
-                          ? 'bg-[#6366F1] text-white'
+                          ? 'bg-[#4F46E5] text-white'
                           : isDone
-                            ? 'bg-[#10B981] text-white'
+                            ? 'bg-[#047857] text-white'
                             : 'bg-slate-200 dark:bg-slate-800 text-slate-600 dark:text-slate-300'
                       }`}
                     >
@@ -374,24 +382,24 @@ export function BookingModal({
         {step === 1 && (
           <div className="p-6 space-y-5">
             <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              {offer.description}
+              {currentOffer.description}
             </p>
 
             {/* Mentor Card */}
             <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-950/50 p-4 flex items-start gap-3.5">
               <span
                 className={`flex h-10 w-10 shrink-0 items-center justify-center rounded-xl text-xs font-bold ${
-                  mentor?.avatarColor ?? 'bg-[#6366F1] text-white'
+                  mentor?.avatarColor ?? 'bg-[#4F46E5] text-white'
                 }`}
                 aria-hidden="true"
               >
-                {mentor?.initials ?? offer.mentorName.slice(0, 2).toUpperCase()}
+                {mentor?.initials ?? currentOffer.mentorName.slice(0, 2).toUpperCase()}
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <div>
                     <p className="text-sm font-bold text-slate-900 dark:text-white">
-                      {offer.mentorName}
+                      {currentOffer.mentorName}
                     </p>
                     <p className="text-xs text-slate-500 dark:text-slate-400">
                       {mentor?.roleTitle ?? 'Peer Mentor'}
@@ -403,12 +411,12 @@ export function BookingModal({
                       aria-hidden="true"
                     />
                     <span className="font-mono tabular-nums">
-                      {offer.ratingCount > 0
-                        ? offer.averageRating.toFixed(1)
+                      {currentOffer.ratingCount > 0
+                        ? currentOffer.averageRating.toFixed(1)
                         : 'New'}
                     </span>
-                    <span className="text-slate-400 dark:text-slate-500 font-normal">
-                      ({offer.ratingCount})
+                    <span className="text-slate-500 dark:text-slate-400 font-normal">
+                      ({currentOffer.ratingCount})
                     </span>
                   </div>
                 </div>
@@ -428,7 +436,7 @@ export function BookingModal({
                   Duration
                 </p>
                 <p className="mt-1 text-sm font-bold text-slate-900 dark:text-white tabular-nums">
-                  {offer.durationMinutes} min
+                  {currentOffer.durationMinutes} min
                 </p>
               </div>
               <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-950/40 p-3">
@@ -437,12 +445,12 @@ export function BookingModal({
                   Credit Cost
                 </p>
                 <p className="mt-1 text-sm font-bold font-mono text-[#4F46E5] dark:text-indigo-400 tabular-nums">
-                  {offer.creditCost} {offer.creditCost === 1 ? 'credit' : 'credits'}
+                  {currentOffer.creditCost} {currentOffer.creditCost === 1 ? 'credit' : 'credits'}
                 </p>
               </div>
               <div className="rounded-xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-950/40 p-3">
                 <p className="text-[11px] font-medium text-slate-500 dark:text-slate-400 flex items-center gap-1">
-                  <Calendar className="h-3.5 w-3.5 text-[#10B981]" aria-hidden="true" />
+                  <Calendar className="h-3.5 w-3.5 text-[#047857] dark:text-emerald-400" aria-hidden="true" />
                   Open Slots
                 </p>
                 <p className="mt-1 text-sm font-bold font-mono text-slate-900 dark:text-white tabular-nums">
@@ -476,7 +484,7 @@ export function BookingModal({
                       ? 'This skill offer is currently paused by the mentor and cannot accept new bookings.'
                       : atMaxBookings
                         ? `You already have ${activeBookingCount} active booked sessions (maximum ${MAX_ACTIVE_BOOKINGS}). Cancel or complete a session before booking another.`
-                        : `Insufficient credits: this session costs ${offer.creditCost} credits, and your balance is ${currentBalance}.`}
+                        : `Insufficient credits: this session costs ${currentOffer.creditCost} credits, and your balance is ${currentBalance}.`}
                 </span>
               </div>
             )}
@@ -497,7 +505,7 @@ export function BookingModal({
                   setErrorMsg(null);
                   setStep(2);
                 }}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#6366F1] px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-[#4F46E5] disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:cursor-not-allowed transition-colors"
+                className="inline-flex items-center gap-2 rounded-xl bg-[#4F46E5] px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-[#4338CA] disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:text-slate-600 dark:disabled:text-slate-400 disabled:cursor-not-allowed transition-colors"
               >
                 Select Time Slot
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -539,7 +547,7 @@ export function BookingModal({
                   onClick={() => setSelectedDateKey('ALL')}
                   className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                     selectedDateKey === 'ALL'
-                      ? 'bg-[#6366F1] text-white'
+                      ? 'bg-[#4F46E5] text-white'
                       : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700'
                   }`}
                 >
@@ -558,7 +566,7 @@ export function BookingModal({
                       onClick={() => setSelectedDateKey(group.dateKey)}
                       className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors ${
                         active
-                          ? 'bg-[#6366F1] text-white'
+                          ? 'bg-[#4F46E5] text-white'
                           : 'bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-300 hover:bg-slate-200/70 dark:hover:bg-slate-700'
                       }`}
                     >
@@ -587,7 +595,7 @@ export function BookingModal({
                   const isSelected = isAvailable && selectedSlotId === slot.id;
                   const endIso = getSlotEndTime(
                     slot.startTime,
-                    offer.durationMinutes,
+                    currentOffer.durationMinutes,
                   );
                   const overlapReason = slotOverlapMap.get(slot.id);
 
@@ -715,7 +723,7 @@ export function BookingModal({
                   setErrorMsg(null);
                   setStep(3);
                 }}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#6366F1] px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-[#4F46E5] disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:cursor-not-allowed transition-colors"
+                className="inline-flex items-center gap-2 rounded-xl bg-[#4F46E5] px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-[#4338CA] disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:text-slate-600 dark:disabled:text-slate-400 disabled:cursor-not-allowed transition-colors"
               >
                 Review &amp; Confirm
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />
@@ -731,13 +739,13 @@ export function BookingModal({
               <div className="flex items-center justify-between gap-4">
                 <span className="text-slate-500 dark:text-slate-400">Skill</span>
                 <span className="font-semibold text-slate-900 dark:text-white text-right">
-                  {offer.title}
+                  {currentOffer.title}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-4">
                 <span className="text-slate-500 dark:text-slate-400">Mentor</span>
                 <span className="font-semibold text-slate-900 dark:text-white">
-                  {offer.mentorName}
+                  {currentOffer.mentorName}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-4">
@@ -747,7 +755,10 @@ export function BookingModal({
                 <span className="font-semibold text-slate-900 dark:text-white text-right tabular-nums">
                   {formatDateTime(selectedSlot.startTime)} –{' '}
                   {formatTimeOnly(
-                    getSlotEndTime(selectedSlot.startTime, offer.durationMinutes),
+                    getSlotEndTime(
+                      selectedSlot.startTime,
+                      currentOffer.durationMinutes,
+                    ),
                   )}
                 </span>
               </div>
@@ -756,7 +767,7 @@ export function BookingModal({
                   Timezone &amp; Duration
                 </span>
                 <span className="text-slate-700 dark:text-slate-300 text-right tabular-nums">
-                  {localTimezone} · {offer.durationMinutes} min
+                  {localTimezone} · {currentOffer.durationMinutes} min
                 </span>
               </div>
             </div>
@@ -782,7 +793,7 @@ export function BookingModal({
                   Credit Deduction
                 </span>
                 <span className="font-mono font-semibold text-red-600 dark:text-red-400 tabular-nums">
-                  -{offer.creditCost} credits
+                  -{currentOffer.creditCost} credits
                 </span>
               </div>
               <div className="pt-2 border-t border-slate-100 dark:border-slate-800 flex items-center justify-between">
@@ -794,7 +805,7 @@ export function BookingModal({
                   className={`font-mono font-bold tabular-nums ${
                     hasInsufficientCredits
                       ? 'text-red-600 dark:text-red-400'
-                      : 'text-[#10B981] dark:text-emerald-400'
+                      : 'text-[#047857] dark:text-emerald-400'
                   }`}
                 >
                   {remainingBalance} credits
@@ -813,7 +824,7 @@ export function BookingModal({
               </p>
             </div>
 
-            {(errorMsg || isOwner || hasInsufficientCredits || atMaxBookings || selectedSlotOverlap) && (
+            {(errorMsg || isOwner || isPaused || hasInsufficientCredits || atMaxBookings || selectedSlotOverlap) && (
               <div
                 role="alert"
                 className="flex items-start gap-2.5 rounded-xl border border-red-200 dark:border-red-900/60 bg-red-50 dark:bg-red-500/10 p-3.5 text-xs text-red-800 dark:text-red-300"
@@ -826,11 +837,13 @@ export function BookingModal({
                   {errorMsg ??
                     (isOwner
                       ? 'You are the mentor for this offer. Self-booking is disabled.'
-                      : atMaxBookings
-                        ? `Booking limit reached: maximum ${MAX_ACTIVE_BOOKINGS} active booked sessions allowed.`
-                        : hasInsufficientCredits
-                          ? `Insufficient credits: you need ${offer.creditCost} credits, but your balance is ${currentBalance}.`
-                          : `Schedule conflict: ${selectedSlotOverlap}.`)}
+                      : isPaused
+                        ? 'This skill offer is currently paused by the mentor and cannot accept new bookings.'
+                        : atMaxBookings
+                          ? `Booking limit reached: maximum ${MAX_ACTIVE_BOOKINGS} active booked sessions allowed.`
+                          : hasInsufficientCredits
+                            ? `Insufficient credits: you need ${currentOffer.creditCost} credits, but your balance is ${currentBalance}.`
+                            : `Schedule conflict: ${selectedSlotOverlap}.`)}
                 </span>
               </div>
             )}
@@ -850,9 +863,17 @@ export function BookingModal({
               <button
                 type="button"
                 data-testid="booking-confirm-submit"
-                disabled={submitting || isOwner}
+                disabled={
+                  submitting ||
+                  isOwner ||
+                  isPaused ||
+                  hasInsufficientCredits ||
+                  atMaxBookings ||
+                  Boolean(selectedSlotOverlap) ||
+                  !selectedSlot
+                }
                 onClick={handleConfirmBooking}
-                className="inline-flex items-center gap-2 rounded-xl bg-[#6366F1] px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-[#4F46E5] disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:cursor-not-allowed transition-colors"
+                className="inline-flex items-center gap-2 rounded-xl bg-[#4F46E5] px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-[#4338CA] disabled:bg-slate-300 dark:disabled:bg-slate-700 disabled:text-slate-600 dark:disabled:text-slate-400 disabled:cursor-not-allowed transition-colors"
               >
                 <CheckCircle2 className="h-4 w-4" aria-hidden="true" />
                 {submitting ? 'Confirming...' : 'Confirm Booking'}
@@ -864,7 +885,7 @@ export function BookingModal({
         {/* Confirmed Receipt */}
         {step === 'confirmed' && confirmedBookingId && (
           <div className="p-6 sm:p-8 text-center space-y-5">
-            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 dark:bg-emerald-500/15 text-[#10B981] dark:text-emerald-400">
+            <div className="mx-auto flex h-14 w-14 items-center justify-center rounded-2xl bg-emerald-50 dark:bg-emerald-500/15 text-[#047857] dark:text-emerald-400">
               <CalendarCheck2 className="h-7 w-7" aria-hidden="true" />
             </div>
 
@@ -873,7 +894,7 @@ export function BookingModal({
                 Session Booked Successfully
               </h3>
               <p className="mt-1 text-sm text-slate-600 dark:text-slate-300">
-                {offer.creditCost} {offer.creditCost === 1 ? 'credit has' : 'credits have'} been deducted from {currentMember.name}&apos;s wallet and this slot is now reserved.
+                {currentOffer.creditCost} {currentOffer.creditCost === 1 ? 'credit has' : 'credits have'} been deducted from {currentMember.name}&apos;s wallet and this slot is now reserved.
               </p>
             </div>
 
@@ -892,13 +913,13 @@ export function BookingModal({
               <div className="flex items-center justify-between gap-4">
                 <span className="text-slate-500 dark:text-slate-400">Skill</span>
                 <span className="font-semibold text-slate-900 dark:text-white text-right">
-                  {offer.title}
+                  {currentOffer.title}
                 </span>
               </div>
               <div className="flex items-center justify-between gap-4">
                 <span className="text-slate-500 dark:text-slate-400">Mentor</span>
                 <span className="font-semibold text-slate-900 dark:text-white">
-                  {offer.mentorName}
+                  {currentOffer.mentorName}
                 </span>
               </div>
               {confirmedSlotSnapshot && (
@@ -915,7 +936,7 @@ export function BookingModal({
                 <span className="text-slate-500 dark:text-slate-400">
                   Updated Wallet Balance
                 </span>
-                <span className="font-mono font-bold text-[#10B981] dark:text-emerald-400 tabular-nums">
+                <span className="font-mono font-bold text-[#047857] dark:text-emerald-400 tabular-nums">
                   {currentBalance} credits
                 </span>
               </div>
@@ -936,7 +957,7 @@ export function BookingModal({
                   setActivePage('sessions');
                   onClose();
                 }}
-                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-[#6366F1] px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-[#4F46E5] transition-colors"
+                className="w-full sm:w-auto inline-flex items-center justify-center gap-2 rounded-xl bg-[#4F46E5] px-5 py-2.5 text-sm font-semibold text-white shadow-xs hover:bg-[#4338CA] transition-colors"
               >
                 View My Sessions
                 <ArrowRight className="h-4 w-4" aria-hidden="true" />

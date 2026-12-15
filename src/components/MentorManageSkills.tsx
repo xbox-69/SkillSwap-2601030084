@@ -1,4 +1,4 @@
-import { useMemo, useState } from 'react';
+import { useCallback, useMemo, useRef, useState } from 'react';
 import {
   AlertCircle,
   BookOpen,
@@ -19,6 +19,7 @@ import {
   MentorOfferPerformanceItem,
 } from '../utils/skillSwapEngine';
 import { useSkillSwap } from '../context/SkillSwapContext';
+import { useAccessibleModal } from '../utils/useAccessibleModal';
 import { CategoryIcon } from './CategoryIcon';
 
 type OfferStatusFilter = 'all' | 'active' | 'paused';
@@ -56,6 +57,13 @@ export function MentorManageSkills({
   const [slotErrors, setSlotErrors] = useState<Record<string, string | null>>({});
   const [ratingsModalOfferId, setRatingsModalOfferId] = useState<string | null>(
     null,
+  );
+  const ratingsDialogRef = useRef<HTMLDivElement>(null);
+  const closeRatingsModal = useCallback(() => setRatingsModalOfferId(null), []);
+  useAccessibleModal(
+    Boolean(ratingsModalOfferId),
+    closeRatingsModal,
+    ratingsDialogRef,
   );
 
   const counts = useMemo(() => {
@@ -159,14 +167,14 @@ export function MentorManageSkills({
                   aria-pressed={active}
                   className={`inline-flex items-center gap-1.5 rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                     active
-                      ? 'bg-[#6366F1] text-white'
+                      ? 'bg-[#4F46E5] text-white'
                       : 'text-slate-600 dark:text-slate-300 hover:bg-slate-100 dark:hover:bg-slate-800'
                   }`}
                 >
                   <span>{tab.label}</span>
                   <span
                     className={`font-mono text-[11px] tabular-nums ${
-                      active ? 'text-indigo-100' : 'text-slate-400'
+                      active ? 'text-indigo-100' : 'text-slate-500 dark:text-slate-400'
                     }`}
                   >
                     {tab.count}
@@ -180,7 +188,7 @@ export function MentorManageSkills({
 
       {offerPerformance.length === 0 ? (
         <div className="rounded-2xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-12 text-center">
-          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50 dark:bg-[#6366F1]/15 text-[#6366F1] dark:text-indigo-400">
+          <div className="mx-auto flex h-12 w-12 items-center justify-center rounded-2xl bg-indigo-50 dark:bg-[#6366F1]/15 text-[#4F46E5] dark:text-indigo-400">
             <BookOpen className="h-5 w-5" aria-hidden="true" />
           </div>
           <p className="mt-4 text-sm font-semibold text-slate-900 dark:text-white">
@@ -192,7 +200,7 @@ export function MentorManageSkills({
           <button
             type="button"
             onClick={onCreateNew}
-            className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-[#6366F1] px-4 py-2 text-xs font-semibold text-white hover:bg-[#4F46E5] transition-colors"
+            className="mt-5 inline-flex items-center gap-1.5 rounded-xl bg-[#4F46E5] px-4 py-2 text-xs font-semibold text-white hover:bg-[#4338CA] transition-colors"
           >
             <Plus className="h-3.5 w-3.5" aria-hidden="true" />
             <span>Create Skill Offer</span>
@@ -254,8 +262,8 @@ export function MentorManageSkills({
                         <span
                           className={`font-semibold ${
                             isActive
-                              ? 'text-[#10B981] dark:text-emerald-400'
-                              : 'text-amber-600 dark:text-amber-400'
+                              ? 'text-[#047857] dark:text-emerald-400'
+                              : 'text-amber-700 dark:text-amber-400'
                           }`}
                         >
                           {isActive ? 'Active in Marketplace' : 'Paused'}
@@ -335,7 +343,7 @@ export function MentorManageSkills({
                     <span className="text-slate-500 dark:text-slate-400 block">
                       Credits Earned
                     </span>
-                    <span className="mt-0.5 font-mono text-sm font-bold text-[#10B981] dark:text-emerald-400 tabular-nums">
+                    <span className="mt-0.5 font-mono text-sm font-bold text-[#047857] dark:text-emerald-400 tabular-nums">
                       +{item.creditsEarned} credits
                     </span>
                   </div>
@@ -377,7 +385,7 @@ export function MentorManageSkills({
                       </p>
                     </div>
 
-                    <div className="flex flex-wrap items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2 w-full md:w-auto">
                       <button
                         type="button"
                         onClick={() => handleQuickFutureSlot(offer.id, 24)}
@@ -397,13 +405,13 @@ export function MentorManageSkills({
                           }));
                           setSlotErrors((prev) => ({ ...prev, [offer.id]: null }));
                         }}
-                        className="rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950/60 dark:[color-scheme:dark] px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:border-[#6366F1] focus:outline-none"
+                        className="min-w-0 flex-1 sm:flex-none max-w-full rounded-xl border border-slate-200 dark:border-slate-700 bg-white dark:bg-slate-950/60 dark:[color-scheme:dark] px-2.5 sm:px-3 py-1.5 text-xs text-slate-900 dark:text-slate-100 focus:border-[#6366F1] focus:outline-none"
                       />
                       <button
                         type="button"
                         data-testid={`add-slot-btn-${offer.id}`}
                         onClick={() => handleAddSlot(offer.id)}
-                        className="inline-flex items-center gap-1 rounded-xl bg-[#6366F1] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4F46E5] transition-colors whitespace-nowrap"
+                        className="inline-flex items-center gap-1 rounded-xl bg-[#4F46E5] px-3 py-1.5 text-xs font-semibold text-white hover:bg-[#4338CA] transition-colors whitespace-nowrap"
                       >
                         <Plus className="h-3.5 w-3.5" aria-hidden="true" />
                         <span>Add Slot</span>
@@ -505,8 +513,15 @@ export function MentorManageSkills({
           role="dialog"
           aria-modal="true"
           aria-labelledby="offer-ratings-title"
+          onClick={(e) => {
+            if (e.target === e.currentTarget) closeRatingsModal();
+          }}
         >
-          <div className="animate-modal-enter w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl">
+          <div
+            ref={ratingsDialogRef}
+            tabIndex={-1}
+            className="animate-modal-enter w-full max-w-lg max-h-[85vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl focus:outline-none"
+          >
             <div className="sticky top-0 z-10 flex items-center justify-between gap-4 border-b border-slate-200/80 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-950/90 px-6 py-4">
               <div>
                 <h3
@@ -523,9 +538,9 @@ export function MentorManageSkills({
               </div>
               <button
                 type="button"
-                onClick={() => setRatingsModalOfferId(null)}
+                onClick={closeRatingsModal}
                 aria-label="Close ratings dialog"
-                className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200"
+                className="rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200"
               >
                 <X className="h-5 w-5" aria-hidden="true" />
               </button>
@@ -586,7 +601,7 @@ export function MentorManageSkills({
               <div className="flex justify-end pt-2">
                 <button
                   type="button"
-                  onClick={() => setRatingsModalOfferId(null)}
+                  onClick={closeRatingsModal}
                   className="rounded-xl border border-slate-200 dark:border-slate-700 px-4 py-2 text-xs font-semibold text-slate-700 dark:text-slate-200 hover:bg-slate-50 dark:hover:bg-slate-800"
                 >
                   Close

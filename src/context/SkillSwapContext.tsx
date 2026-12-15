@@ -14,7 +14,11 @@ import {
   CreateOfferInput,
   GamificationStorageMap,
   Member,
+  MemberPreferences,
+  MemberPreferencesMap,
   OperationResult,
+  SkillCategory,
+  SkillLevel,
   UpdateOfferInput,
 } from '../types/skillswap';
 import {
@@ -24,18 +28,25 @@ import {
   calculateMemberBalance,
   cancelBooking as engineCancelBooking,
   completeBooking as engineCompleteBooking,
+  createDefaultMemberPreferences,
   createSkillOffer as engineCreateSkillOffer,
   GAMIFICATION_STORAGE_KEY,
   generateId,
   getMemberProgress,
+  getRecommendedOffers,
   getWalletSummary,
   isValidAppState,
   loadGamificationMap,
+  loadMemberPreferencesMap,
   loadPersistedState,
   loadWishlistMap,
   MemberProgressDashboard,
+  PREFERENCES_STORAGE_KEY,
+  RecommendedOffer,
+  recordRecentlyViewedOffer,
   removeUnbookedSlot as engineRemoveUnbookedSlot,
   saveGamificationMap,
+  saveMemberPreferencesMap,
   savePersistedState,
   saveWishlistMap,
   STORAGE_KEY,
@@ -93,6 +104,16 @@ interface SkillSwapContextValue {
   resetDemoData: () => void;
   favoriteOfferIds: string[];
   toggleFavoriteOffer: (offerId: string) => void;
+  currentPreferences: MemberPreferences;
+  recommendedOffers: RecommendedOffer[];
+  togglePreferredCategory: (category: SkillCategory) => void;
+  togglePreferredLevel: (level: SkillLevel) => void;
+  clearDiscoveryPreferences: () => void;
+  recordViewedSkill: (offerId: string) => void;
+  completeOnboarding: () => void;
+  reopenOnboarding: () => void;
+  helpModalOpen: boolean;
+  setHelpModalOpen: (open: boolean) => void;
   toasts: ToastMessage[];
   dismissToast: (id: string) => void;
   notify: (toast: Omit<ToastMessage, 'id'>) => void;
@@ -175,6 +196,9 @@ export function SkillSwapProvider({ children }: { children: React.ReactNode }) {
   const [wishlistByMember, setWishlistByMember] = useState<WishlistByMember>(() =>
     loadWishlistMap(),
   );
+  const [preferencesByMember, setPreferencesByMember] =
+    useState<MemberPreferencesMap>(() => loadMemberPreferencesMap());
+  const [helpModalOpen, setHelpModalOpen] = useState(false);
   const [toasts, setToasts] = useState<ToastMessage[]>([]);
   const actionLockRef = useRef(false);
 
@@ -212,7 +236,13 @@ export function SkillSwapProvider({ children }: { children: React.ReactNode }) {
     setActivePageState(page);
     if (typeof window !== 'undefined') {
       window.history.replaceState(null, '', `#${page}`);
-      window.scrollTo({ top: 0, behavior: 'smooth' });
+      const prefersReducedMotion = window.matchMedia?.(
+        '(prefers-reduced-motion: reduce)',
+      ).matches;
+      window.scrollTo({
+        top: 0,
+        behavior: prefersReducedMotion ? 'auto' : 'smooth',
+      });
     }
   }, []);
 
@@ -246,6 +276,10 @@ export function SkillSwapProvider({ children }: { children: React.ReactNode }) {
       }
       if (event.key === WISHLIST_STORAGE_KEY) {
         setWishlistByMember(loadWishlistMap());
+        return;
+      }
+      if (event.key === PREFERENCES_STORAGE_KEY) {
+        setPreferencesByMember(loadMemberPreferencesMap());
         return;
       }
       if (event.key === GAMIFICATION_STORAGE_KEY) {
@@ -425,6 +459,9 @@ export function SkillSwapProvider({ children }: { children: React.ReactNode }) {
     const emptyWishlist: WishlistByMember = {};
     saveWishlistMap(emptyWishlist);
     setWishlistByMember(emptyWishlist);
+    const emptyPrefs: MemberPreferencesMap = {};
+    saveMemberPreferencesMap(emptyPrefs);
+    setPreferencesByMember(emptyPrefs);
     notify({
       type: 'success',
       title: 'Demo data restored',
@@ -437,6 +474,96 @@ export function SkillSwapProvider({ children }: { children: React.ReactNode }) {
     () => wishlistByMember[state.selectedMemberId] ?? [],
     [wishlistByMember, state.selectedMemberId],
   );
+
+  const currentPreferences = useMemo<MemberPreferences>(
+    () =>
+      preferencesByMember[state.selectedMemberId] ??
+      createDefaultMemberPreferences(),
+    [preferencesByMember, state.selectedMemberId],
+  );
+
+  const updateMemberPreferences = useCallback(
+    (updater: (prev: MemberPreferences) => MemberPreferences) => {
+      const latestMap = loadMemberPreferencesMap();
+      const memberId = state.selectedMemberId;
+      const existing = latestMap[memberId] ?? createDefaultMemberPreferences();
+      const updated = updater(existing);
+      const nextMap: MemberPreferencesMap = {
+        ...latestMap,
+        [memberId]: updated,
+      };
+      saveMemberPreferencesMap(nextMap);
+      setPreferencesByMember(nextMap);
+    },
+    [state.selectedMemberId],
+  );
+
+  const togglePreferredCategory = useCallback(
+    (category: SkillCategory) => {
+      updateMemberPreferences((prev) => {
+        const exists = prev.preferredCategories.includes(category);
+        return {
+          ...prev,
+          preferredCategories: exists
+            ? prev.preferredCategories.filter((c) => c !== category)
+            : [...prev.preferredCategories, category],
+        };
+      });
+    },
+    [updateMemberPreferences],
+  );
+
+  const togglePreferredLevel = useCallback(
+    (level: SkillLevel) => {
+      updateMemberPreferences((prev) => {
+        const exists = prev.preferredLevels.includes(level);
+        return {
+          ...prev,
+          preferredLevels: exists
+            ? prev.preferredLevels.filter((l) => l !== level)
+            : [...prev.preferredLevels, level],
+        };
+      });
+    },
+    [updateMemberPreferences],
+  );
+
+  const clearDiscoveryPreferences = useCallback(() => {
+    updateMemberPreferences((prev) => ({
+      ...prev,
+      preferredCategories: [],
+      preferredLevels: [],
+    }));
+  }, [updateMemberPreferences]);
+
+  const recordViewedSkill = useCallback(
+    (offerId: string) => {
+      updateMemberPreferences((prev) => ({
+        ...prev,
+        recentlyViewedOfferIds: recordRecentlyViewedOffer(
+          prev.recentlyViewedOfferIds,
+          offerId,
+          6,
+        ),
+      }));
+    },
+    [updateMemberPreferences],
+  );
+
+  const completeOnboarding = useCallback(() => {
+    updateMemberPreferences((prev) => ({
+      ...prev,
+      onboardingCompleted: true,
+      onboardingCompletedAt: new Date().toISOString(),
+    }));
+  }, [updateMemberPreferences]);
+
+  const reopenOnboarding = useCallback(() => {
+    updateMemberPreferences((prev) => ({
+      ...prev,
+      onboardingCompleted: false,
+    }));
+  }, [updateMemberPreferences]);
 
   const toggleFavoriteOffer = useCallback(
     (offerId: string) => {
@@ -490,6 +617,15 @@ export function SkillSwapProvider({ children }: { children: React.ReactNode }) {
     [state, currentMember.id, gamificationMap],
   );
 
+  const recommendedOffers = useMemo(
+    () =>
+      getRecommendedOffers(state, currentMember.id, Date.now(), 4, {
+        preferences: currentPreferences,
+        savedOfferIds: favoriteOfferIds,
+      }),
+    [state, currentMember.id, currentPreferences, favoriteOfferIds],
+  );
+
   const value = useMemo<SkillSwapContextValue>(
     () => ({
       state,
@@ -520,6 +656,16 @@ export function SkillSwapProvider({ children }: { children: React.ReactNode }) {
       resetDemoData,
       favoriteOfferIds,
       toggleFavoriteOffer,
+      currentPreferences,
+      recommendedOffers,
+      togglePreferredCategory,
+      togglePreferredLevel,
+      clearDiscoveryPreferences,
+      recordViewedSkill,
+      completeOnboarding,
+      reopenOnboarding,
+      helpModalOpen,
+      setHelpModalOpen,
       toasts,
       dismissToast,
       notify,
@@ -552,6 +698,15 @@ export function SkillSwapProvider({ children }: { children: React.ReactNode }) {
       resetDemoData,
       favoriteOfferIds,
       toggleFavoriteOffer,
+      currentPreferences,
+      recommendedOffers,
+      togglePreferredCategory,
+      togglePreferredLevel,
+      clearDiscoveryPreferences,
+      recordViewedSkill,
+      completeOnboarding,
+      reopenOnboarding,
+      helpModalOpen,
       toasts,
       dismissToast,
       notify,

@@ -6,7 +6,6 @@ import {
   BookOpen,
   CalendarClock,
   CheckCircle2,
-  ChevronDown,
   Clock,
   Coins,
   Compass,
@@ -29,34 +28,9 @@ import {
 import { AchievementBadgeEmblem } from './AchievementBadgeEmblem';
 import { BookingModal } from './BookingModal';
 import { CommunityLeaderboard } from './CommunityLeaderboard';
-
-interface FaqItem {
-  question: string;
-  answer: string;
-}
-
-const FAQ_ITEMS: FaqItem[] = [
-  {
-    question: 'How do time credits work?',
-    answer:
-      'Every member starts with 10 free time credits. Sessions are priced between 1 and 5 credits depending on length (30 or 60 minutes) and topic depth. Your wallet balance is calculated strictly from your immutable ledger: 10 plus the sum of all booking deductions, refunds, and teaching earnings.',
-  },
-  {
-    question: 'How do I earn credits?',
-    answer:
-      'Head to Mentor Desk and publish a skill offer with future time slots. Once a learner books your slot and the session start time has passed, click "Mark as Completed" in Mentor Desk to automatically credit your wallet with the session fee.',
-  },
-  {
-    question: 'Can I cancel a booking?',
-    answer:
-      'Yes. Cancelling at least 2 hours before the session starts gives you a 100% credit refund and reopens future slots for other learners. Cancelling less than 2 hours before start issues a partial refund of Math.floor(cost / 2) credits.',
-  },
-  {
-    question: 'How do I become a mentor?',
-    answer:
-      'No application or approval wait is required. Click "Become a Mentor" to open Mentor Desk, choose "Create New Offer", fill in your skill title, description, category, difficulty level, duration (30 or 60 min), credit cost (1–5), and future time slots.',
-  },
-];
+import { GuidedOnboardingSection } from './GuidedOnboardingSection';
+import { HelpCentreSection } from './HelpCentreSection';
+import { PersonalizedMemberDashboard } from './PersonalizedMemberDashboard';
 
 export function LandingPage() {
   const {
@@ -69,7 +43,6 @@ export function LandingPage() {
   } = useSkillSwap();
   const [selectedOffer, setSelectedOffer] = useState<SkillOffer | null>(null);
   const [heroImgFailed, setHeroImgFailed] = useState(false);
-  const [openFaqIndex, setOpenFaqIndex] = useState<number | null>(0);
 
   const stats = useMemo(() => getPlatformStats(state), [state]);
 
@@ -282,6 +255,12 @@ export function LandingPage() {
           </div>
         </div>
       </section>
+
+      {/* 1b. First-Time Guided Onboarding Walkthrough */}
+      <GuidedOnboardingSection />
+
+      {/* 1c. Personalized Member Workspace Dashboard */}
+      <PersonalizedMemberDashboard />
 
       {/* 2. Live Statistics Section (100% derived from AppState) */}
       <section id="stats" aria-label="Live platform statistics" className="scroll-mt-20">
@@ -822,70 +801,8 @@ export function LandingPage() {
         </div>
       </section>
 
-      {/* 6. Frequently Asked Questions */}
-      <section
-        id="faq"
-        aria-label="Frequently Asked Questions"
-        className="scroll-mt-20 rounded-3xl border border-slate-200/80 dark:border-slate-800 bg-white dark:bg-slate-900 p-6 sm:p-8 lg:p-10"
-      >
-        <div className="grid grid-cols-1 lg:grid-cols-12 gap-8">
-          <div className="lg:col-span-4 space-y-3">
-            <p className="text-xs font-semibold text-[#4F46E5] dark:text-indigo-400">
-              Questions &amp; Answers
-            </p>
-            <h2 className="text-2xl sm:text-3xl font-bold tracking-tight text-slate-900 dark:text-white">
-              Frequently Asked Questions
-            </h2>
-            <p className="text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              Everything you need to know about time credits, bookings,
-              cancellations, and mentoring on SkillSwap.
-            </p>
-          </div>
-
-          <div className="lg:col-span-8 divide-y divide-slate-200/80 dark:divide-slate-800 border-y border-slate-200/80 dark:border-slate-800">
-            {FAQ_ITEMS.map((item, idx) => {
-              const isOpen = openFaqIndex === idx;
-              const panelId = `faq-panel-${idx}`;
-              const buttonId = `faq-button-${idx}`;
-
-              return (
-                <div key={item.question} data-testid={`faq-item-${idx}`}>
-                  <h3>
-                    <button
-                      id={buttonId}
-                      type="button"
-                      aria-expanded={isOpen}
-                      aria-controls={panelId}
-                      onClick={() =>
-                        setOpenFaqIndex(isOpen ? null : idx)
-                      }
-                      className="w-full flex items-center justify-between gap-4 py-4 sm:py-5 text-left text-sm sm:text-base font-semibold text-slate-900 dark:text-white hover:text-[#4F46E5] dark:hover:text-indigo-400 transition-colors"
-                    >
-                      <span>{item.question}</span>
-                      <ChevronDown
-                        className={`h-4 w-4 shrink-0 text-slate-400 transition-transform duration-150 ${
-                          isOpen ? 'rotate-180 text-[#6366F1] dark:text-indigo-400' : ''
-                        }`}
-                        aria-hidden="true"
-                      />
-                    </button>
-                  </h3>
-                  {isOpen && (
-                    <div
-                      id={panelId}
-                      role="region"
-                      aria-labelledby={buttonId}
-                      className="pb-5 pr-8 text-sm text-slate-600 dark:text-slate-300 leading-relaxed"
-                    >
-                      {item.answer}
-                    </div>
-                  )}
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      </section>
+      {/* 6. Searchable Help Centre & Rule-Based SkillSwap Assistant */}
+      <HelpCentreSection />
 
       {selectedOffer && (
         <BookingModal

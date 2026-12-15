@@ -893,4 +893,110 @@ test('gamification leaderboard: ranks members accurately across all 4 criteria',
   assert.equal(byTeachingCredits[0].teachingCreditsEarned, 5);
 });
 
+test('personalized discovery: scores preferences, saved skills, completed sessions, balance, and excludes owned/full offers', async () => {
+  const {
+    createDefaultMemberPreferences,
+    getMemberRecentActivity,
+    getNextUpcomingSessionForMember,
+    getRecommendedOffers,
+    recordRecentlyViewedOffer,
+  } = await import('./skillSwapEngine');
+
+  let state = createInitialDemoState(NOW);
+
+  // Explicit preferred category (Music & Arts) + level (Beginner) boosts Acoustic Guitar for Aryan (and still excludes self-owned Python + full Photography)
+  const prefs = {
+    ...createDefaultMemberPreferences(),
+    preferredCategories: ['Music & Arts' as const],
+    preferredLevels: ['Beginner' as const],
+  };
+
+  const recsWithPrefs = getRecommendedOffers(state, 'mem-aryan', NOW, 4, {
+    preferences: prefs,
+    savedOfferIds: ['off-uiux'],
+  });
+  assert.equal(recsWithPrefs.length, 4);
+  assert.ok(recsWithPrefs.every((r) => r.offer.mentorId !== 'mem-aryan'));
+  assert.ok(recsWithPrefs.every((r) => r.offer.id !== 'off-photography'));
+  assert.equal(recsWithPrefs[0].offer.id, 'off-guitar');
+  assert.match(recsWithPrefs[0].reason, /music & arts/i);
+
+  // Completing a Design session (Figma) makes other affordable Design offers rise for Aryan
+  state = bookSession(state, 'mem-aryan', 'off-figma', 'slot-figma-1', NOW).state!;
+  const figmaBk = state.bookings[0];
+  const afterStart = new Date(figmaBk.startTime).getTime() + 60_000;
+  state = completeBooking(state, 'mem-riya', figmaBk.id, afterStart).state!;
+
+  const designRecs = getRecommendedOffers(state, 'mem-aryan', NOW, 4, {
+    preferences: createDefaultMemberPreferences(),
+  });
+  const uiuxRec = designRecs.find((r) => r.offer.id === 'off-uiux');
+  assert.ok(uiuxRec);
+  assert.ok(uiuxRec.reasons.some((r) => /design/i.test(r)));
+
+  // Recently viewed deduplication + 6-item cap
+  let viewed: string[] = [];
+  for (const id of ['o1', 'o2', 'o3', 'o4', 'o5', 'o6', 'o7', 'o3']) {
+    viewed = recordRecentlyViewedOffer(viewed, id, 6);
+  }
+  assert.deepEqual(viewed, ['o3', 'o7', 'o6', 'o5', 'o4', 'o2']);
+
+  // Next upcoming session & recent activity helpers
+  const rahulActive = getNextUpcomingSessionForMember(state, 'mem-rahul', NOW);
+  assert.ok(rahulActive);
+  assert.equal(rahulActive.booking.id, 'bk-seed-2');
+  assert.equal(rahulActive.role, 'learner');
+
+  const afterCompleteSeed2 = completeBooking(state, 'mem-priya', 'bk-seed-2', NOW).state!;
+  const rahulUpcoming = getNextUpcomingSessionForMember(afterCompleteSeed2, 'mem-rahul', NOW);
+  assert.ok(rahulUpcoming);
+  assert.equal(rahulUpcoming.booking.id, 'bk-seed-1');
+  assert.equal(rahulUpcoming.role, 'learner');
+
+  const aryanActivity = getMemberRecentActivity(state, 'mem-aryan', 5);
+  assert.ok(aryanActivity.some((item) => item.kind === 'completion'));
+  assert.ok(aryanActivity.some((item) => item.kind === 'booking'));
+});
+
+test('help centre & rule-based assistant: answers account, policy, and fallback queries deterministically', async () => {
+  const {
+    answerSkillSwapAssistantQuery,
+    createDefaultMemberPreferences,
+    HELP_FAQ_ITEMS,
+  } = await import('./skillSwapEngine');
+
+  assert.ok(HELP_FAQ_ITEMS.length >= 6);
+
+  const state = createInitialDemoState(NOW);
+  const aryan = state.members.find((m) => m.id === 'mem-aryan')!;
+  const ctx = {
+    state,
+    member: aryan,
+    balance: 10,
+    activeBookingsCount: 1,
+    unlockedBadgesCount: 2,
+    totalBadgesCount: 9,
+    preferences: createDefaultMemberPreferences(),
+    nowMs: NOW,
+  };
+
+  const balanceReply = answerSkillSwapAssistantQuery('How many credits do I have?', ctx);
+  assert.equal(balanceReply.isFallback, false);
+  assert.match(balanceReply.answer, /10 credits/);
+
+  const refundReply = answerSkillSwapAssistantQuery('What is the 2 hour cancellation refund?', ctx);
+  assert.equal(refundReply.isFallback, false);
+  assert.match(refundReply.answer, /100%/);
+  assert.match(refundReply.answer, /Math\.floor/);
+
+  const completionReply = answerSkillSwapAssistantQuery('Why can I not complete a booking?', ctx);
+  assert.equal(completionReply.isFallback, false);
+  assert.match(completionReply.answer, /Booked/);
+
+  const fallbackReply = answerSkillSwapAssistantQuery('qwerty zzz unknown prompt', ctx);
+  assert.equal(fallbackReply.isFallback, true);
+  assert.match(fallbackReply.answer, /rule-based/i);
+});
+
+
 

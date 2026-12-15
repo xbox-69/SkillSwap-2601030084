@@ -1,7 +1,8 @@
-import { useEffect } from 'react';
+import { useRef } from 'react';
 import { Award, CheckCircle2, X } from 'lucide-react';
 import { useSkillSwap } from '../context/SkillSwapContext';
 import { formatDateTime } from '../utils/skillSwapEngine';
+import { useAccessibleModal } from '../utils/useAccessibleModal';
 import { AchievementBadgeEmblem } from './AchievementBadgeEmblem';
 
 export function AchievementCelebrationModal() {
@@ -12,14 +13,12 @@ export function AchievementCelebrationModal() {
     openSessionsTab,
   } = useSkillSwap();
 
-  useEffect(() => {
-    if (celebratingAchievements.length === 0) return;
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') dismissCelebration();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [celebratingAchievements.length, dismissCelebration]);
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useAccessibleModal(
+    celebratingAchievements.length > 0,
+    dismissCelebration,
+    dialogRef,
+  );
 
   if (celebratingAchievements.length === 0) return null;
 
@@ -30,8 +29,15 @@ export function AchievementCelebrationModal() {
       role="dialog"
       aria-modal="true"
       aria-labelledby="achievement-celebration-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) dismissCelebration();
+      }}
     >
-      <div className="animate-modal-enter relative w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="animate-modal-enter relative w-full max-w-md overflow-hidden rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl focus:outline-none"
+      >
         {/* Subtle Confetti Sparkle Accent Header */}
         <div className="relative overflow-hidden border-b border-slate-200/80 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-950/80 px-6 py-5">
           {/* Geometric celebration particles (compositor-only transform + opacity) */}
@@ -84,7 +90,7 @@ export function AchievementCelebrationModal() {
                 <Award className="h-5 w-5" aria-hidden="true" />
               </span>
               <div>
-                <p className="text-xs font-semibold text-[#10B981] dark:text-emerald-400">
+                <p className="text-xs font-semibold text-[#047857] dark:text-emerald-400">
                   Milestone Unlocked · {currentMember.name}
                 </p>
                 <h2
@@ -102,7 +108,7 @@ export function AchievementCelebrationModal() {
               type="button"
               onClick={dismissCelebration}
               aria-label="Close achievement celebration"
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+              className="rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
             >
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -118,7 +124,7 @@ export function AchievementCelebrationModal() {
               >
                 <AchievementBadgeEmblem id={ach.id} unlocked={true} size="lg" />
                 <div className="min-w-0 flex-1">
-                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#10B981] dark:text-emerald-400">
+                  <div className="flex items-center gap-1.5 text-xs font-semibold text-[#047857] dark:text-emerald-400">
                     <CheckCircle2 className="h-3.5 w-3.5" aria-hidden="true" />
                     <span>{ach.category} Badge</span>
                   </div>
@@ -156,7 +162,7 @@ export function AchievementCelebrationModal() {
             <button
               type="button"
               onClick={dismissCelebration}
-              className="rounded-xl bg-[#6366F1] px-4 py-2 text-xs font-semibold text-white hover:bg-[#4F46E5] transition-colors"
+              className="rounded-xl bg-[#4F46E5] px-4 py-2 text-xs font-semibold text-white hover:bg-[#4338CA] transition-colors"
             >
               Continue
             </button>

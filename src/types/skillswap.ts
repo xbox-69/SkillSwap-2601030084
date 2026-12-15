@@ -151,3 +151,14 @@ export interface MemberGamificationRecord {
 
 export type GamificationStorageMap = Record<string, MemberGamificationRecord>;
 
+export interface MemberPreferences {
+  preferredCategories: SkillCategory[];
+  preferredLevels: SkillLevel[];
+  recentlyViewedOfferIds: string[];
+  onboardingCompleted: boolean;
+  onboardingCompletedAt?: string;
+}
+
+export type MemberPreferencesMap = Record<string, MemberPreferences>;
+
+

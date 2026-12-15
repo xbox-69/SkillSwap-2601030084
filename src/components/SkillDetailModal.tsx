@@ -1,4 +1,4 @@
-import { useEffect, useMemo } from 'react';
+import { useEffect, useMemo, useRef } from 'react';
 import {
   Calendar,
   Clock,
@@ -17,6 +17,7 @@ import {
   getSlotEndTime,
   isOfferActive,
 } from '../utils/skillSwapEngine';
+import { useAccessibleModal } from '../utils/useAccessibleModal';
 import { CategoryIcon } from './CategoryIcon';
 
 interface SkillDetailModalProps {
@@ -30,47 +31,56 @@ export function SkillDetailModal({
   onClose,
   onStartBooking,
 }: SkillDetailModalProps) {
-  const { state, currentMember, favoriteOfferIds, toggleFavoriteOffer } =
-    useSkillSwap();
+  const {
+    state,
+    currentMember,
+    favoriteOfferIds,
+    toggleFavoriteOffer,
+    recordViewedSkill,
+  } = useSkillSwap();
+
+  const currentOffer = useMemo(
+    () => state.offers.find((o) => o.id === offer.id) ?? offer,
+    [state.offers, offer],
+  );
+
+  const dialogRef = useRef<HTMLDivElement>(null);
+  useAccessibleModal(true, onClose, dialogRef);
 
   useEffect(() => {
-    const onKeyDown = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') onClose();
-    };
-    window.addEventListener('keydown', onKeyDown);
-    return () => window.removeEventListener('keydown', onKeyDown);
-  }, [onClose]);
+    recordViewedSkill(currentOffer.id);
+  }, [currentOffer.id, recordViewedSkill]);
 
   const mentor = useMemo(
-    () => state.members.find((m) => m.id === offer.mentorId),
-    [state.members, offer.mentorId],
+    () => state.members.find((m) => m.id === currentOffer.mentorId),
+    [state.members, currentOffer.mentorId],
   );
 
   const openSlots = useMemo(
-    () => getOpenFutureSlotsForOffer(offer.id, state.slots),
-    [offer.id, state.slots],
+    () => getOpenFutureSlotsForOffer(currentOffer.id, state.slots),
+    [currentOffer.id, state.slots],
   );
 
   const allOfferSlots = useMemo(
     () =>
       state.slots
-        .filter((s) => s.offerId === offer.id)
+        .filter((s) => s.offerId === currentOffer.id)
         .sort(
           (a, b) =>
             new Date(a.startTime).getTime() - new Date(b.startTime).getTime(),
         ),
-    [offer.id, state.slots],
+    [currentOffer.id, state.slots],
   );
 
   const offerReviews = useMemo(
     () =>
       state.ratings
-        .filter((r) => r.offerId === offer.id)
+        .filter((r) => r.offerId === currentOffer.id)
         .sort(
           (a, b) =>
             new Date(b.createdAt).getTime() - new Date(a.createdAt).getTime(),
         ),
-    [offer.id, state.ratings],
+    [currentOffer.id, state.ratings],
   );
 
   const memberById = useMemo(() => {
@@ -79,10 +89,10 @@ export function SkillDetailModal({
     return map;
   }, [state.members]);
 
-  const isOwner = offer.mentorId === currentMember.id;
-  const isPaused = !isOfferActive(offer);
+  const isOwner = currentOffer.mentorId === currentMember.id;
+  const isPaused = !isOfferActive(currentOffer);
   const isFullyBooked = openSlots.length === 0;
-  const isSaved = favoriteOfferIds.includes(offer.id);
+  const isSaved = favoriteOfferIds.includes(currentOffer.id);
   const nowMs = Date.now();
 
   return (
@@ -91,21 +101,28 @@ export function SkillDetailModal({
       role="dialog"
       aria-modal="true"
       aria-labelledby="skill-detail-title"
+      onClick={(e) => {
+        if (e.target === e.currentTarget) onClose();
+      }}
     >
-      <div className="animate-modal-enter w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl">
+      <div
+        ref={dialogRef}
+        tabIndex={-1}
+        className="animate-modal-enter w-full max-w-2xl max-h-[92vh] overflow-y-auto rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-slate-900 shadow-2xl focus:outline-none"
+      >
         {/* Sticky Header */}
         <div className="sticky top-0 z-10 flex items-start justify-between gap-4 border-b border-slate-200/80 dark:border-slate-800 bg-[#F8FAFC] dark:bg-slate-950/90 px-6 py-5 backdrop-blur-sm">
           <div className="flex items-start gap-3.5 min-w-0">
-            <CategoryIcon category={offer.category} size="md" />
+            <CategoryIcon category={currentOffer.category} size="md" />
             <div className="min-w-0">
               <p className="text-xs font-medium text-[#4F46E5] dark:text-indigo-400">
-                {offer.category} · {offer.level}
+                {currentOffer.category} · {currentOffer.level}
               </p>
               <h2
                 id="skill-detail-title"
                 className="mt-0.5 text-xl font-bold text-slate-900 dark:text-white"
               >
-                {offer.title}
+                {currentOffer.title}
               </h2>
             </div>
           </div>
@@ -113,12 +130,12 @@ export function SkillDetailModal({
           <div className="flex items-center gap-2 shrink-0">
             <button
               type="button"
-              onClick={() => toggleFavoriteOffer(offer.id)}
+              onClick={() => toggleFavoriteOffer(currentOffer.id)}
               aria-pressed={isSaved}
               aria-label={
                 isSaved
-                  ? `Remove ${offer.title} from wishlist`
-                  : `Save ${offer.title} to wishlist`
+                  ? `Remove ${currentOffer.title} from wishlist`
+                  : `Save ${currentOffer.title} to wishlist`
               }
               className={`inline-flex h-9 w-9 items-center justify-center rounded-xl border transition-colors ${
                 isSaved
@@ -136,7 +153,7 @@ export function SkillDetailModal({
               type="button"
               onClick={onClose}
               aria-label="Close skill details dialog"
-              className="rounded-lg p-1.5 text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
+              className="rounded-lg p-1.5 text-slate-500 dark:text-slate-400 hover:bg-slate-200/70 dark:hover:bg-slate-800 hover:text-slate-700 dark:hover:text-slate-200 transition-colors"
             >
               <X className="h-5 w-5" aria-hidden="true" />
             </button>
@@ -153,7 +170,7 @@ export function SkillDetailModal({
               </span>
               <span className="mt-1 inline-flex items-center gap-1 font-mono text-sm font-bold text-[#4F46E5] dark:text-indigo-400 tabular-nums">
                 <Coins className="h-3.5 w-3.5 text-[#8B5CF6]" aria-hidden="true" />
-                {offer.creditCost} {offer.creditCost === 1 ? 'credit' : 'credits'}
+                {currentOffer.creditCost} {currentOffer.creditCost === 1 ? 'credit' : 'credits'}
               </span>
             </div>
             <div>
@@ -162,7 +179,7 @@ export function SkillDetailModal({
               </span>
               <span className="mt-1 inline-flex items-center gap-1 text-sm font-semibold text-slate-900 dark:text-white tabular-nums">
                 <Clock className="h-3.5 w-3.5 text-[#6366F1]" aria-hidden="true" />
-                {offer.durationMinutes} min
+                {currentOffer.durationMinutes} min
               </span>
             </div>
             <div>
@@ -172,14 +189,14 @@ export function SkillDetailModal({
               <span className="mt-1 inline-flex items-center gap-1 font-mono text-sm font-semibold text-slate-900 dark:text-white tabular-nums">
                 <Star
                   className={`h-3.5 w-3.5 ${
-                    offer.ratingCount > 0
+                    currentOffer.ratingCount > 0
                       ? 'fill-amber-400 text-amber-400'
                       : 'text-slate-300 dark:text-slate-600'
                   }`}
                   aria-hidden="true"
                 />
-                {offer.ratingCount > 0
-                  ? `${offer.averageRating.toFixed(1)} (${offer.ratingCount})`
+                {currentOffer.ratingCount > 0
+                  ? `${currentOffer.averageRating.toFixed(1)} (${currentOffer.ratingCount})`
                   : 'New'}
               </span>
             </div>
@@ -191,7 +208,7 @@ export function SkillDetailModal({
                 className={`mt-1 inline-flex items-center gap-1 text-sm font-semibold tabular-nums ${
                   isFullyBooked
                     ? 'text-red-600 dark:text-red-400'
-                    : 'text-[#10B981] dark:text-emerald-400'
+                    : 'text-[#047857] dark:text-emerald-400'
                 }`}
               >
                 <Calendar className="h-3.5 w-3.5" aria-hidden="true" />
@@ -206,7 +223,7 @@ export function SkillDetailModal({
               What you&apos;ll learn
             </h3>
             <p className="mt-1.5 text-sm text-slate-600 dark:text-slate-300 leading-relaxed">
-              {offer.description}
+              {currentOffer.description}
             </p>
           </div>
 
@@ -215,19 +232,19 @@ export function SkillDetailModal({
             <div className="flex items-start gap-3">
               <span
                 className={`inline-flex h-10 w-10 shrink-0 items-center justify-center rounded-full text-xs font-bold ${
-                  mentor?.avatarColor ?? 'bg-[#6366F1] text-white'
+                  mentor?.avatarColor ?? 'bg-[#4F46E5] text-white'
                 }`}
                 aria-hidden="true"
               >
-                {mentor?.initials ?? offer.mentorName.slice(0, 2).toUpperCase()}
+                {mentor?.initials ?? currentOffer.mentorName.slice(0, 2).toUpperCase()}
               </span>
               <div className="min-w-0 flex-1">
                 <div className="flex flex-wrap items-center gap-2">
                   <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-                    {offer.mentorName}
+                    {currentOffer.mentorName}
                   </h3>
                   <span className="inline-flex items-center gap-1 text-xs text-slate-500 dark:text-slate-400">
-                    <UserCheck className="h-3.5 w-3.5 text-[#10B981]" aria-hidden="true" />
+                    <UserCheck className="h-3.5 w-3.5 text-[#047857] dark:text-emerald-400" aria-hidden="true" />
                     {mentor?.roleTitle ?? 'Peer Mentor'}
                   </span>
                 </div>
@@ -259,7 +276,7 @@ export function SkillDetailModal({
                   const isPast = new Date(slot.startTime).getTime() <= nowMs;
                   const isAvailable = !slot.isBooked && !isPast;
                   const endTimeStr = new Date(
-                    getSlotEndTime(slot.startTime, offer.durationMinutes),
+                    getSlotEndTime(slot.startTime, currentOffer.durationMinutes),
                   ).toLocaleTimeString(undefined, {
                     hour: 'numeric',
                     minute: '2-digit',
@@ -291,11 +308,11 @@ export function SkillDetailModal({
                         <button
                           type="button"
                           disabled={isOwner || isPaused}
-                          onClick={() => onStartBooking(offer, slot.id)}
+                          onClick={() => onStartBooking(currentOffer, slot.id)}
                           className={`rounded-lg px-3 py-1.5 text-xs font-semibold transition-colors whitespace-nowrap shrink-0 ${
                             isOwner || isPaused
                               ? 'bg-slate-200 dark:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-not-allowed'
-                              : 'bg-[#6366F1] text-white hover:bg-[#4F46E5]'
+                              : 'bg-[#4F46E5] text-white hover:bg-[#4338CA]'
                           }`}
                         >
                           {isOwner
@@ -319,7 +336,7 @@ export function SkillDetailModal({
           {/* Learner Ratings */}
           <div className="space-y-2.5">
             <h3 className="text-sm font-bold text-slate-900 dark:text-white">
-              Ratings &amp; Reviews ({offer.ratingCount})
+              Ratings &amp; Reviews ({currentOffer.ratingCount})
             </h3>
             {offerReviews.length > 0 ? (
               <div className="space-y-2">
@@ -350,8 +367,8 @@ export function SkillDetailModal({
               </div>
             ) : (
               <p className="text-xs text-slate-500 dark:text-slate-400">
-                {offer.ratingCount > 0
-                  ? `Rated ${offer.averageRating.toFixed(1)} out of 5 across ${offer.ratingCount} completed peer sessions.`
+                {currentOffer.ratingCount > 0
+                  ? `Rated ${currentOffer.averageRating.toFixed(1)} out of 5 across ${currentOffer.ratingCount} completed peer sessions.`
                   : 'No learner ratings submitted yet. Complete a session to be the first to rate!'}
               </p>
             )}
@@ -369,11 +386,11 @@ export function SkillDetailModal({
             <button
               type="button"
               disabled={isOwner || isPaused || isFullyBooked}
-              onClick={() => onStartBooking(offer)}
+              onClick={() => onStartBooking(currentOffer)}
               className={`rounded-xl px-5 py-2.5 text-sm font-semibold transition-colors whitespace-nowrap ${
                 isOwner || isPaused || isFullyBooked
                   ? 'bg-slate-100 dark:bg-slate-800 text-slate-500 dark:text-slate-400 cursor-not-allowed'
-                  : 'bg-[#6366F1] text-white hover:bg-[#4F46E5]'
+                  : 'bg-[#4F46E5] text-white hover:bg-[#4338CA]'
               }`}
             >
               {isOwner

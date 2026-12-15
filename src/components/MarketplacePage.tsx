@@ -14,7 +14,6 @@ import { useSkillSwap } from '../context/SkillSwapContext';
 import { SkillCategory, SkillLevel, SkillOffer } from '../types/skillswap';
 import {
   getOpenFutureSlotsForOffer,
-  getRecommendedOffers,
   isOfferActive,
 } from '../utils/skillSwapEngine';
 import { BookingModal } from './BookingModal';
@@ -50,6 +49,7 @@ export function MarketplacePage() {
     currentBalance,
     favoriteOfferIds,
     toggleFavoriteOffer,
+    recommendedOffers: contextRecommendedOffers,
   } = useSkillSwap();
 
   const [searchQuery, setSearchQuery] = useState('');
@@ -89,8 +89,8 @@ export function MarketplacePage() {
   }, [activeOffers]);
 
   const recommendedOffers = useMemo(
-    () => getRecommendedOffers(state, currentMember.id, Date.now(), 3),
-    [state, currentMember.id],
+    () => contextRecommendedOffers.slice(0, 3),
+    [contextRecommendedOffers],
   );
 
   const favoriteOffers = useMemo(

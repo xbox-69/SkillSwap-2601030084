@@ -89,8 +89,10 @@
   a:focus-visible,
   input:focus-visible,
   select:focus-visible,
-  textarea:focus-visible {
-    outline: 2px solid #6366f1;
+  textarea:focus-visible,
+  [role="button"]:focus-visible,
+  [tabindex]:not([tabindex="-1"]):focus-visible {
+    outline: 2px solid #4f46e5;
     outline-offset: 2px;
   }
 }
@@ -112,10 +114,22 @@
 }
 
 @media (prefers-reduced-motion: reduce) {
+  html {
+    scroll-behavior: auto;
+  }
+
+  *,
+  *::before,
+  *::after {
+    animation-duration: 0.01ms !important;
+    animation-iteration-count: 1 !important;
+    transition-duration: 0.01ms !important;
+  }
+
   .animate-modal-enter,
   .animate-toast-enter,
   .animate-badge-celebrate,
   .animate-confetti-sparkle {
-    animation: none;
+    animation: none !important;
   }
 }
