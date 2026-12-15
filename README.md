@@ -4,7 +4,7 @@
 
 - **Academic Roll Number:** `2601030084`
 - **Repository Name:** `skillswap-2601030084`
-- **Live Deployed Website:** `https://skillswap-2601030084.vercel.app?_vercel_share=MOar3R191RmhDGYQpBZHdValQhfK7hVS`
+- **Live Deployed Website:** `https://skillswap-2601030084.vercel.app/`
 
 ---
 
